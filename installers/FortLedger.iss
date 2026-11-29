@@ -64,6 +64,7 @@ begin
   ExtractTemporaryFile('windows-installer-checkpoint.mjs');
   ExtractTemporaryFile('node.exe');
   DiagnosticPath := ExpandConstant('{tmp}\fortledger-installer-blocker.txt');
+  DeleteFile(DiagnosticPath); { Clear only this installer attempt's temporary error report. }
   Parameters := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
     ExpandConstant('{tmp}\windows-installer-guard.ps1') + '" -InstallDirectory "' +
     ExpandConstant('{app}') + '" -Checkpoint "' +
@@ -79,5 +80,6 @@ begin
       Result := 'Installation stopped before replacing program files. Close FortLedger safely from the tray. ' +
         'If the tray was ended, restart Windows normally and run this installer before reopening FortLedger. ' +
         'If the error persists, check disk space and the original Windows account. Do not delete hotel records or backup keys.';
+    Log(Result);
   end;
 end;
