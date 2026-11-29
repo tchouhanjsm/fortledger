@@ -15,6 +15,9 @@ New-Item -ItemType Directory -Path $profileData -Force | Out-Null
 $marker=Join-Path $profileData ('installer-ci-sentinel-'+[guid]::NewGuid().ToString('N')+'.txt')
 [IO.File]::WriteAllText($marker,'synthetic data separation sentinel')
 $createdSynthetic=$false
+$checkpointFolder=Join-Path $env:LOCALAPPDATA 'FortLedger\local-backups'
+$checkpointKey=Join-Path $env:LOCALAPPDATA 'FortLedger\local-backup-settings.json'
+$createdProtection=$false
 try{
   Write-Host 'Installing Inno EXE silently into a disposable directory...' -ForegroundColor Cyan
   $argsToSetup=@('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="'+$target+'"'))
@@ -38,15 +41,19 @@ try{
       throw 'Shortcut does not open the installed local FortLedger application.'
     }
   }
-  # Synthetic only: an upgrade against an existing hotel ledger MUST be
-  # refused without a verified separate-drive encrypted restore. This never
-  # touches real hotel data; run only on GitHub's disposable Windows runner.
+  # Synthetic only: prove actual installer upgrade and reinstall automatically
+  # create a verified checkpoint without a separate drive or old program files.
   if ($env:GITHUB_ACTIONS -ne 'true') { throw 'This destructive synthetic-profile test is CI-only.' }
   $live=Join-Path $profileData 'fortledger.sqlite'
   $ownerFile=Join-Path $profileData 'admin-auth.json'
   if ((Test-Path -LiteralPath $live) -or (Test-Path -LiteralPath $ownerFile)) {
     throw 'Unexpected pre-existing hotel data on CI runner; refusing synthetic upgrade test.'
   }
+  if ((Test-Path -LiteralPath $checkpointFolder) -or (Test-Path -LiteralPath $checkpointKey)) {
+    throw 'Unexpected pre-existing backup settings on CI runner.'
+  }
+  New-Item -ItemType Directory -Path $checkpointFolder | Out-Null
+  $createdProtection=$true
   $env:FORTLEDGER_DATA_DIR=$profileData
   'synthetic-ci-only-owner-password-123' | & (Join-Path $target 'node.exe') (Join-Path $target 'src\\desktop-first-run.js')
   if ($LASTEXITCODE -ne 0) { throw 'Could not generate isolated synthetic hotel for upgrade guard test.' }
@@ -54,12 +61,24 @@ try{
   $beforeDb=(Get-FileHash -LiteralPath $live -Algorithm SHA256).Hash
   $beforeAuth=(Get-FileHash -LiteralPath $ownerFile -Algorithm SHA256).Hash
   $upgrade=Start-Process -FilePath $Installer -ArgumentList $argsToSetup -PassThru -Wait
-  if ($upgrade.ExitCode -eq 0) { throw 'Unsafe upgrade was accepted without a verified encrypted backup.' }
+  if ($upgrade.ExitCode -ne 0) { throw ('Automatic same-PC checkpoint upgrade failed: '+$upgrade.ExitCode) }
+  $pair=@(Get-ChildItem -LiteralPath $checkpointFolder -Filter 'fortledger-*.flbk' -File)
+  if ($pair.Count -ne 1 -or -not (Test-Path -LiteralPath ([IO.Path]::ChangeExtension($pair[0].FullName,'.flba'))) -or -not (Test-Path -LiteralPath $checkpointKey)) {
+    throw 'Installer did not publish a paired encrypted backup and sealed local key.'
+  }
   if ((Get-FileHash -LiteralPath $live -Algorithm SHA256).Hash -ne $beforeDb -or
       (Get-FileHash -LiteralPath $ownerFile -Algorithm SHA256).Hash -ne $beforeAuth) {
-    throw 'Refused installer upgrade changed synthetic hotel records or owner credentials.'
+    throw 'Installer upgrade changed synthetic hotel records or owner credentials.'
   }
-  Write-Host 'PASS: upgrading existing synthetic hotel without protected backup was blocked.'
+  Write-Host 'PASS: actual upgrade automatically created a verified paired checkpoint without an external drive.'
+  # An unreadable pre-existing key is a real blocker, not permission to reset it.
+  $keyBytes=[IO.File]::ReadAllBytes($checkpointKey)
+  try {
+    [IO.File]::WriteAllText($checkpointKey,'invalid synthetic key')
+    $blocked=Start-Process -FilePath $Installer -ArgumentList $argsToSetup -Wait -PassThru
+    if ($blocked.ExitCode -eq 0) { throw 'Installer accepted an unreadable local key.' }
+    if ((Get-Content -LiteralPath $checkpointKey -Raw) -ne 'invalid synthetic key') { throw 'Installer overwrote the unreadable key.' }
+  } finally {[IO.File]::WriteAllBytes($checkpointKey,$keyBytes)}
   Write-Host 'Uninstalling program files while keeping profile data...' -ForegroundColor Cyan
   $uninstaller=Join-Path $target 'unins000.exe'
   $uninstall=Start-Process -FilePath $uninstaller -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -PassThru -Wait
@@ -68,7 +87,16 @@ try{
       [IO.File]::ReadAllText($marker) -ne 'synthetic data separation sentinel') {
     throw 'Uninstall changed separate persistent hotel data — unsafe.'
   }
-  Write-Host 'PASS: real installer installed native runtime, desktop/Start Menu icons and preserved profile data on uninstall.' -ForegroundColor Green
+  $reinstall=Start-Process -FilePath $Installer -ArgumentList $argsToSetup -PassThru -Wait
+  if ($reinstall.ExitCode -ne 0) { throw ('Reinstall with preserved ledger failed: '+$reinstall.ExitCode) }
+  if ((Get-FileHash -LiteralPath $live -Algorithm SHA256).Hash -ne $beforeDb -or
+      (Get-FileHash -LiteralPath $ownerFile -Algorithm SHA256).Hash -ne $beforeAuth) {
+    throw 'Reinstall changed original synthetic hotel data or credentials.'
+  }
+  if (@(Get-ChildItem -LiteralPath $checkpointFolder -Filter 'fortledger-*.flbk' -File).Count -ne 2) { throw 'Reinstall did not create a new verified checkpoint.' }
+  $uninstall=Start-Process -FilePath (Join-Path $target 'unins000.exe') -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -PassThru -Wait
+  if ($uninstall.ExitCode -ne 0) { throw 'Final synthetic uninstall failed.' }
+  Write-Host 'PASS: real installer upgraded, uninstalled and reinstalled with original ledger and login intact.' -ForegroundColor Green
 }finally{
   if(Test-Path -LiteralPath $marker){Remove-Item -LiteralPath $marker -Force}
   if ($createdSynthetic) {
@@ -76,6 +104,10 @@ try{
         (Join-Path $profileData 'admin-auth.json'))) {
       if(Test-Path -LiteralPath $candidate){Remove-Item -LiteralPath $candidate -Force}
     }
+  }
+  if ($createdProtection) {
+    if(Test-Path -LiteralPath $checkpointFolder){Remove-Item -LiteralPath $checkpointFolder -Recurse -Force}
+    if(Test-Path -LiteralPath $checkpointKey){Remove-Item -LiteralPath $checkpointKey -Force}
   }
   if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
 }
