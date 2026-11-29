@@ -24,6 +24,7 @@ DisableProgramGroupPage=yes
 UsePreviousAppDir=yes
 SetupIconFile=..\dist\windows\app\fortledger.ico
 UninstallDisplayIcon={app}\FortLedger.exe
+AppMutex=Local\FortLedgerDesktopTray
 CloseApplications=no
 RestartApplications=no
 ChangesAssociations=no
@@ -35,13 +36,12 @@ CreateUninstallRegKey=yes
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
-Source: "..\dist\windows\app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Extract only the trusted incoming runtime and self-contained checkpoint helper.
+; Keep these early in the solid archive; node.exe is also the installed runtime.
 Source: "..\scripts\windows-installer-guard.ps1"; Flags: dontcopy
-Source: "..\scripts\windows-verify-owner-companion.mjs"; Flags: dontcopy
-; A signed-off operator may configure DPAPI-protected backup settings without
-; installing any new app files. Extract only on an explicit non-silent request.
-Source: "..\scripts\windows-configure-backups.ps1"; Flags: dontcopy
-Source: "..\scripts\windows-backup-settings.ps1"; Flags: dontcopy
+Source: "..\scripts\windows-installer-checkpoint.mjs"; Flags: dontcopy
+Source: "..\dist\windows\app\node.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\windows\app\*"; DestDir: "{app}"; Excludes: "node.exe"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\FortLedger"; Filename: "{app}\FortLedger.exe"; WorkingDir: "{app}"; Comment: "Open the local hotel application"
@@ -57,63 +57,26 @@ var
   Parameters: String;
   DiagnosticPath: String;
   Diagnostic: AnsiString;
-  BackupSetupArguments: String;
-  HelperExitCode: Integer;
 begin
   Result := '';
   ExtractTemporaryFile('windows-installer-guard.ps1');
-  ExtractTemporaryFile('windows-verify-owner-companion.mjs');
+  ExtractTemporaryFile('windows-installer-checkpoint.mjs');
+  ExtractTemporaryFile('node.exe');
   DiagnosticPath := ExpandConstant('{tmp}\fortledger-installer-blocker.txt');
   Parameters := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
     ExpandConstant('{tmp}\windows-installer-guard.ps1') + '" -InstallDirectory "' +
-    ExpandConstant('{app}') + '" -Verifier "' +
-    ExpandConstant('{tmp}\windows-verify-owner-companion.mjs') + '" -DiagnosticFile "' +
+    ExpandConstant('{app}') + '" -Checkpoint "' +
+    ExpandConstant('{tmp}\windows-installer-checkpoint.mjs') + '" -Runtime "' +
+    ExpandConstant('{tmp}\node.exe') + '" -DiagnosticFile "' +
     DiagnosticPath + '"';
   if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
               Parameters, '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
   begin
-    // Show the actual reason (live port/PID, missing independent encrypted
-    // backup, or missing original owner credential) instead of the same generic
-    // "app is running" message for unrelated refusal causes.
     if LoadStringFromFile(DiagnosticPath, Diagnostic) and (Length(Diagnostic) > 0) then
-    begin
-      Result := String(Diagnostic);
-      if (not WizardSilent) and
-         (Pos('Configure encrypted backups on a separate drive', Result) > 0) then
-      begin
-        // The helper changes only per-user DPAPI-protected backup settings. It
-        // does NOT generate a recovery artifact, install app files, restart
-        // FortLedger, or silently turn off the separate-drive update gate.
-        if MsgBox('FortLedger was not updated because an independent encrypted backup ' +
-          'is not configured.' + #13#10 + #13#10 +
-          'Would you like to open the protected backup configuration now? ' +
-          'Connect a separate protected USB drive or network share first.' + #13#10 + #13#10 +
-          'After configuring it, open the EXISTING FortLedger app, create and verify ' +
-          'a fresh paired backup, safely close the tray, then run this installer again.',
-          mbConfirmation, MB_YESNO) = IDYES then
-        begin
-          ExtractTemporaryFile('windows-configure-backups.ps1');
-          ExtractTemporaryFile('windows-backup-settings.ps1');
-          BackupSetupArguments := '-NoProfile -ExecutionPolicy Bypass -File "' +
-            ExpandConstant('{tmp}\windows-configure-backups.ps1') +
-            '" -AppRoot "' + ExpandConstant('{app}') + '"';
-          if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-            BackupSetupArguments, '', SW_SHOWNORMAL, ewWaitUntilTerminated, HelperExitCode) or
-             (HelperExitCode <> 0) then
-            Result := Result + #13#10 +
-              'Backup configuration was cancelled or unsuccessful; no upgrade was made.';
-        end;
-      end;
-      Exit;
-    end;
-    Result := 'Installation stopped safely before replacing program files.' + #13#10 +
-      'If the app is reported running after Task Manager was used, its separate Node server ' +
-      'may still be listening on port 3000.' + #13#10 +
-      'First finish all hotel bills and confirm your protected backup. Close FortLedger ' +
-      'from its Windows tray icon: Close FortLedger safely.' + #13#10 +
-      'If the tray was already terminated, restart Windows normally and run this installer ' +
-      'BEFORE starting FortLedger again. Never kill an unknown port-3000 process.' + #13#10 +
-      'A verified separate-drive encrypted database AND owner credential restore remains ' +
-      'mandatory for an existing hotel installation. This installer does not reset hotel data.';
+      Result := String(Diagnostic)
+    else
+      Result := 'Installation stopped before replacing program files. Close FortLedger safely from the tray. ' +
+        'If the tray was ended, restart Windows normally and run this installer before reopening FortLedger. ' +
+        'If the error persists, check disk space and the original Windows account. Do not delete hotel records or backup keys.';
   end;
 end;
