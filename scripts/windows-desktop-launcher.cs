@@ -172,6 +172,7 @@ namespace FortLedgerDesktop
       psi.EnvironmentVariables.Remove("FORTLEDGER_AUTH_FILE");
       psi.EnvironmentVariables.Remove("FORTLEDGER_BACKUP_DIR");
       psi.EnvironmentVariables.Remove("FORTLEDGER_BACKUP_PASSPHRASE");
+      psi.EnvironmentVariables.Remove("FORTLEDGER_BACKUP_LOCAL_ONLY");
       psi.EnvironmentVariables["FORTLEDGER_DATA_DIR"] = data;
       psi.EnvironmentVariables["FORTLEDGER_HOST"] = "127.0.0.1";
       psi.EnvironmentVariables["PORT"] = "3000";
@@ -315,10 +316,7 @@ namespace FortLedgerDesktop
             FileAccess.Write,FileShare.None))
         using(StreamWriter writer=new StreamWriter(stream,new UTF8Encoding(false)))
           writer.Write(json);
-        MessageBox.Show("Encrypted same-PC emergency backups have been enabled automatically. " +
-          "They do not protect against Windows disk failure. The owner must configure a separate " +
-          "protected backup drive before relying on updates.",
-          "FortLedger backup protection",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+        // The existing backup status panel distinguishes same-PC from independent recovery.
       }
       psi.EnvironmentVariables["FORTLEDGER_BACKUP_DIR"]=folder;
       psi.EnvironmentVariables["FORTLEDGER_BACKUP_PASSPHRASE"]=passphrase;
@@ -332,7 +330,7 @@ namespace FortLedgerDesktop
         "FortLedger", "backup-settings.json");
       if (!File.Exists(config))
       {
-        ConfigureEmergencyLocalBackup(psi);
+        TryEmergencyLocalBackup(psi);
         return;
       }
       try
@@ -360,7 +358,22 @@ namespace FortLedgerDesktop
       }
       catch
       {
-        throw new InvalidOperationException("Encrypted-backup settings cannot be unlocked or the protected drive is missing. Ask the owner to reconnect the drive or reconfigure backups.");
+        // Disconnected external storage must not stop hotel work. Preserve its
+        // settings and key; retry external storage next time the app starts.
+        TryEmergencyLocalBackup(psi);
+      }
+    }
+
+    private void TryEmergencyLocalBackup(ProcessStartInfo psi)
+    {
+      try { ConfigureEmergencyLocalBackup(psi); }
+      catch
+      {
+        // Never replace an unreadable key. The app can still serve the ledger,
+        // and the existing backup/update status refuses an unprotected update.
+        psi.EnvironmentVariables.Remove("FORTLEDGER_BACKUP_DIR");
+        psi.EnvironmentVariables.Remove("FORTLEDGER_BACKUP_PASSPHRASE");
+        psi.EnvironmentVariables.Remove("FORTLEDGER_BACKUP_LOCAL_ONLY");
       }
     }
 
