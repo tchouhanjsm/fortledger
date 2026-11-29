@@ -2131,8 +2131,8 @@ $('#backup-center-prepare').onclick=async()=>{
     $('#backup-center-check').click();
   }catch(error){
     message.dataset.state='failed';
-    message.textContent='Cannot prepare an update: '+error.message+
-      ' Your existing hotel data was not reset. Do not run the installer yet.';
+    message.textContent='Independent recovery backup was not prepared: '+error.message+
+      ' Your existing hotel data was not changed. The compatible new installer prepares its own verified local checkpoint.';
   }finally{button.disabled=false;}
 };
 $('#backup-center-check').onclick=async()=>{
