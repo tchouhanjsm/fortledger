@@ -52,6 +52,7 @@ export async function prepareInstallerCheckpoint({live,folder,secret}){
  const sqlite=path.join(scratch,'snapshot.sqlite'),verified=path.join(scratch,'verified.sqlite');
  const stem=path.join(folder,'fortledger-'+new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomBytes(8).toString('hex'));
  const authTarget=stem+'.flba',dbTarget=stem+'.flbk';
+ const authTemp=authTarget+'.tmp',dbTemp=dbTarget+'.tmp';
  let complete=false;
  try{
   const owner=authBytes(authFile);
@@ -59,18 +60,21 @@ export async function prepareInstallerCheckpoint({live,folder,secret}){
   try{await backup(source,sqlite);}finally{source.close();}
   const schema=validate(sqlite);
   const snapshot=fs.readFileSync(sqlite);
-  fs.writeFileSync(authTarget,seal(owner,secret),{flag:'wx',mode:0o600,flush:true});
-  fs.writeFileSync(dbTarget,seal(snapshot,secret),{flag:'wx',mode:0o600,flush:true});
-  const restored=unseal(fs.readFileSync(dbTarget),secret);
-  const restoredOwner=unseal(fs.readFileSync(authTarget),secret);
+  fs.writeFileSync(authTemp,seal(owner,secret),{flag:'wx',mode:0o600,flush:true});
+  fs.writeFileSync(dbTemp,seal(snapshot,secret),{flag:'wx',mode:0o600,flush:true});
+  const restored=unseal(fs.readFileSync(dbTemp),secret);
+  const restoredOwner=unseal(fs.readFileSync(authTemp),secret);
   if(!restored.equals(snapshot)||!restoredOwner.equals(owner)||!authBytes(authFile).equals(owner))
    throw Error('Checkpoint differs from original ledger or owner credentials.');
   fs.writeFileSync(verified,restored,{flag:'wx',mode:0o600});
   if(validate(verified)!==schema)throw Error('Restored database schema differs from snapshot.');
+  fs.renameSync(authTemp,authTarget);
+  fs.renameSync(dbTemp,dbTarget); // Publish only a verified pair.
   complete=true;
   return {verified:true,schema,checkpoint:dbTarget};
  }finally{
   fs.rmSync(scratch,{recursive:true,force:true});
+  fs.rmSync(authTemp,{force:true});fs.rmSync(dbTemp,{force:true});
   // Preserve incomplete artifacts for diagnosis; never delete older backups.
   if(!complete)console.error('Automatic checkpoint did not complete; program files must not be replaced.');
  }
