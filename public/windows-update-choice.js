@@ -33,7 +33,7 @@ export function chooseWindowsUpdateAction(state,readiness){
       inPlace?
       'Apply the CI-approved source-only update and restart. No installer download or startup verification gate is needed; a clean transaction drain and recoverable backup remain mandatory.':
       nativeFallback?
-      'This revision requires a verified installer upgrade. Preserve the existing ledger and complete independent backup verification before installing.':
+      'This revision requires a verified installer upgrade. Finish work and close FortLedger safely. The compatible installer automatically prepares and verifies a fresh encrypted checkpoint; independent disaster recovery remains recommended.':
       source&&matchingReadiness&&readiness.installer_required===true?
       'This revision requires an installer; the exact verified installer is not yet available. Do not download an older build.':
       source?
