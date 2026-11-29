@@ -43,7 +43,9 @@ export function verifyLocalBackupHealth({
       result.owner_credential_recoverable?'verified':'attention';
     result.detail=result.state==='verified'?
       'Latest encrypted SQLite backup decrypted, passed integrity checks and contains seven rooms. Full replacement-device recovery still needs separate testing.':
-      'Backup SQLite passed integrity checks, but separate-drive storage or a recoverable encrypted owner credential is missing. Keep the original admin-auth.json independently protected.';
+      result.owner_auth_present&&result.owner_credential_recoverable?
+      'Local encrypted ledger and owner credentials passed recovery checks. Independent disaster recovery remains pending; a compatible routine update can use local protection.':
+      'Backup SQLite passed integrity checks, but a recoverable original owner credential is missing. Preserve the original login and check backup protection.';
   }catch{
     result.state='failed';
     result.restorable=false;
