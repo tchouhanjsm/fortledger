@@ -1,7 +1,8 @@
 # Pre-copy installer safety gate. Runs BEFORE any program files can be updated.
 # Existing hotel SQLite and administrator credentials are NEVER touched here.
 param([Parameter(Mandatory=$true)][string]$InstallDirectory,
-      [Parameter(Mandatory=$true)][string]$Verifier,
+      [Parameter(Mandatory=$true)][string]$Checkpoint,
+      [Parameter(Mandatory=$true)][string]$Runtime,
       [string]$DiagnosticFile='')
 $ErrorActionPreference='Stop'
 $live=Join-Path $env:LOCALAPPDATA 'FortLedger\data'
@@ -34,58 +35,67 @@ try {
     throw 'Hotel records and owner credentials are incomplete; stop and recover the original files.'
   }
   if ($dbExists) {
-    # The persistent hotel ledger is independent of the selected setup directory.
-    # Selecting another app directory must NEVER skip backup/credential checks.
-    if (-not (Test-Path -LiteralPath (Join-Path $InstallDirectory 'FortLedger.exe') -PathType Leaf)) {
-      throw ('Existing hotel records detected, but the selected setup directory is '+
-        'not the previously installed FortLedger desktop. Select the ORIGINAL '+
-        'FortLedger program directory for a reviewed upgrade, or stop for manual '+
-        'recovery if that application has been lost. Do not install alongside the '+
-        'same live ledger or delete owner credentials to bypass backup checks.')
+    # Existing data always gets a fresh checkpoint, even after uninstall or
+    # a different program directory. Never depend on old executable files.
+    $profile=Join-Path $env:LOCALAPPDATA 'FortLedger'
+    $folder=Join-Path $profile 'local-backups'
+    $keyFile=Join-Path $profile 'local-backup-settings.json'
+    if (-not (Test-Path -LiteralPath $folder)) {
+      New-Item -ItemType Directory -Path $folder -ErrorAction Stop | Out-Null
     }
-    # For an existing desktop installation, require a recent independently
-    # verified encrypted backup BEFORE any executable or native module changes.
-    $settingsScript=Join-Path $InstallDirectory 'scripts\windows-backup-settings.ps1'
-    $node=Join-Path $InstallDirectory 'node.exe'
-    $drill=Join-Path $InstallDirectory 'src\encrypted-recovery-drill.js'
-    if (-not (Test-Path -LiteralPath $settingsScript) -or
-        -not (Test-Path -LiteralPath $node) -or
-        -not (Test-Path -LiteralPath $drill)) {
-      throw 'Existing desktop installation cannot verify backup recovery. Use reviewed manual recovery, not a blind upgrade.'
+    foreach($directory in @($profile,$live,$folder)){
+      $item=Get-Item -LiteralPath $directory -Force
+      if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Hotel data or automatic checkpoint folder is redirected; owner must inspect the original folders.'
+      }
     }
-    . $settingsScript
-    $configured=Import-FortLedgerBackupSettings -DataDirectory $live -AppRoot $InstallDirectory
-    if (-not $configured -or -not $env:FORTLEDGER_BACKUP_DIR -or
-        -not $env:FORTLEDGER_BACKUP_PASSPHRASE) {
-      throw ('Configure encrypted backups on a separate drive before updating this installation. '+
-        'Nothing has been replaced. Choose the installer backup-setup helper or '+
-        'FortLedger tray > Configure encrypted backups (owner). After setup, start '+
-        'the existing app and use My Profile > Protected backups > Prepare safe update '+
-        'backup (if available), verify a matching .flbk/.flba pair, close the tray '+
-        'safely and retry. Never delete the hotel database or original owner login.')
+    Add-Type -AssemblyName System.Security -ErrorAction Stop
+    if (Test-Path -LiteralPath $keyFile) {
+      try {
+        $keyItem=Get-Item -LiteralPath $keyFile -Force
+        if($keyItem.PSIsContainer -or ($keyItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Invalid key file'}
+        $saved=Get-Content -LiteralPath $keyFile -Raw | ConvertFrom-Json
+        if ($saved.version -ne 1 -or -not $saved.passphrase_dpapi) { throw 'Invalid key format' }
+        $sealed=[Convert]::FromBase64String([string]$saved.passphrase_dpapi)
+        $clear=[Security.Cryptography.ProtectedData]::Unprotect($sealed,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)
+        try {$env:FORTLEDGER_BACKUP_PASSPHRASE=[Text.Encoding]::UTF8.GetString($clear)}
+        finally {[Array]::Clear($clear,0,$clear.Length)}
+        if ($env:FORTLEDGER_BACKUP_PASSPHRASE.Length -lt 16) { throw 'Invalid key' }
+      } catch {
+        throw 'Existing local backup key cannot be unlocked on this Windows account. Sign into the original Windows account; do not delete the key or backups.'
+      }
+    } else {
+      if (@(Get-ChildItem -LiteralPath $folder -File -Filter 'fortledger-*.flb*').Count -gt 0) {
+        throw 'Local encrypted backups exist without their original key. Do not overwrite them; recover the original Windows backup settings.'
+      }
+      $rng=[Security.Cryptography.RandomNumberGenerator]::Create()
+      $random=New-Object byte[] 32
+      try {
+        $rng.GetBytes($random)
+        $env:FORTLEDGER_BACKUP_PASSPHRASE=[Convert]::ToBase64String($random)
+      } finally {$rng.Dispose();[Array]::Clear($random,0,$random.Length)}
+      $bytes=[Text.Encoding]::UTF8.GetBytes($env:FORTLEDGER_BACKUP_PASSPHRASE)
+      try {$sealed=[Security.Cryptography.ProtectedData]::Protect($bytes,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)}
+      finally {[Array]::Clear($bytes,0,$bytes.Length)}
+      $json=@{version=1;passphrase_dpapi=[Convert]::ToBase64String($sealed)} | ConvertTo-Json -Compress
+      $stream=[IO.File]::Open($keyFile,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+      try {
+        $encoded=[Text.Encoding]::UTF8.GetBytes($json)
+        $stream.Write($encoded,0,$encoded.Length)
+        $stream.Flush($true)
+      } finally {$stream.Dispose()}
     }
-    $latest=Get-ChildItem -LiteralPath $env:FORTLEDGER_BACKUP_DIR -Filter 'fortledger-*.flbk' -File |
-      Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
-    if (-not $latest -or ((Get-Date).ToUniversalTime() - $latest.LastWriteTimeUtc).TotalHours -gt 36 -or
-        ((Get-Date).ToUniversalTime() - $latest.LastWriteTimeUtc).TotalHours -lt 0) {
-      throw 'A recent separate-drive encrypted backup (36 hours or less) is required before updating.'
+    if (-not (Test-Path -LiteralPath $Runtime -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $Checkpoint -PathType Leaf)) {
+      throw 'Installer recovery runtime missing. Download only a complete verified installer.'
     }
-    $env:FORTLEDGER_DATA_DIR=$live
-    # Legacy SQLite-only snapshots are not sufficient to recover owner login
-    # on a replacement PC, even if SQLite itself decrypts successfully.
-    if (-not (Test-Path -LiteralPath $Verifier -PathType Leaf)) {
-      throw 'The verified installer is missing its independent owner credential verifier.'
-    }
-    & $node $drill $latest.FullName --require-owner-companion
+    $env:NODE_OPTIONS=$null
+    $output=& $Runtime --disable-warning=ExperimentalWarning $Checkpoint $live $folder 2>&1
     if ($LASTEXITCODE -ne 0) {
-      throw 'Encrypted backup restore verification failed; application files were not updated.'
+      throw ('Automatic encrypted checkpoint failed. No program files were replaced. '+($output -join ' '))
     }
-    # The included verifier comes from the NEW setup: an older installed drill
-    # cannot silently ignore the strict owner-companion requirement.
-    & $node $Verifier $latest.FullName
-    if ($LASTEXITCODE -ne 0) {
-      throw 'Original owner credential companion could not be authenticated. No app files were replaced.'
-    }
+    # Separate-drive disaster recovery is still recommended, not a routine
+    # same-PC installer prerequisite. The fresh paired restore above is mandatory.
   }
   exit 0
 }catch{
