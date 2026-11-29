@@ -524,16 +524,16 @@
     </section>
     <section id="backup-center" class="update-center" aria-labelledby="backup-center-title" hidden>
       <h3 id="backup-center-title">Protected backups</h3>
-      <p class="muted">An encrypted database backup is created when the app starts and every 24 hours while it stays running, if a backup drive is configured. The last 30 files are retained. Keep the drive protected and store the recovery passphrase independently.</p>
+      <p class="muted">FortLedger automatically creates an encrypted backup when it starts and every 24 hours while it stays running. Windows uses its protected local folder when a separate drive is not configured or available. The last 30 scheduled backups are retained.</p>
       <div class="update-center-actions">
         <button type="button" id="backup-center-check" class="secondary">Verify latest backup</button>
         <p id="backup-center-state" role="status" aria-live="polite">Not verified in this session.</p>
       </div>
       <div class="update-center-actions" id="backup-upgrade-preparation">
-        <button type="button" id="backup-center-prepare" class="primary">Prepare safe update backup</button>
-        <p id="backup-center-prepare-state" role="status" aria-live="polite">Creates and tests a fresh encrypted backup on your separately protected drive. This does not install an update.</p>
+        <button type="button" id="backup-center-prepare" class="primary">Prepare independent recovery backup</button>
+        <p id="backup-center-prepare-state" role="status" aria-live="polite">Optional for normal compatible Windows updates: create and test a backup on your separately protected drive for recovery on another computer.</p>
       </div>
-      <p class="muted">Only the owner on this computer can prepare independent recovery backups. Verified same-PC encrypted checkpoints can protect routine code updates, but cannot protect against disk failure.</p>
+      <p class="muted">Only the owner on this computer can prepare independent recovery backups. Verified same-PC checkpoints protect routine compatible code updates and the new installer; they cannot protect against disk or Windows profile loss.</p>
       <p class="muted">A successful database check does not replace off-device recovery testing. Original owner credentials must also be protected separately.</p>
     </section>
     <section id="update-center" class="update-center" aria-labelledby="update-center-title" hidden>
