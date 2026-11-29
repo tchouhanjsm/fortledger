@@ -73,8 +73,8 @@ test('Windows desktop package intentionally ships Node, native SQLite, exact app
   assert.match(iss,/UninstallDisplayIcon=\{app\}\\FortLedger\.exe/);
   assert.match(iss,/PrepareToInstall/);
   assert.match(guard,/Get-NetTCPConnection -LocalPort 3000/);
-  assert.match(guard,/Import-FortLedgerBackupSettings/);
-  assert.match(guard,/encrypted-recovery-drill\.js/);
+  assert.match(guard,/local-backup-settings\.json/);
+  assert.match(guard,/& \$Runtime .*\$Checkpoint \$live \$folder/);
   assert.match(launcher,/NotifyIcon/);
   assert.match(launcher,/FIRST RUN|FirstRun\(\)/);
   assert.match(launcher,/FORTLEDGER_DESKTOP_QUIT/);
@@ -84,32 +84,32 @@ test('Windows desktop package intentionally ships Node, native SQLite, exact app
   assert.match(workflow,/upload-artifact/);
 });
 
-test('installer offers a non-silent reviewed backup setup without bypassing the paired encrypted restore gate',()=>{
+test('installer automatically verifies a paired local checkpoint before copying program files',()=>{
   const iss=file('installers/FortLedger.iss');
   const guard=file('scripts/windows-installer-guard.ps1');
-  const configure=file('scripts/windows-configure-backups.ps1');
-  assert.match(iss,/Source: "..\\scripts\\windows-configure-backups\.ps1"; Flags: dontcopy/);
-  assert.match(iss,/Source: "..\\scripts\\windows-backup-settings\.ps1"; Flags: dontcopy/);
-  assert.match(iss,/not WizardSilent/);
-  assert.match(iss,/MsgBox\('FortLedger was not updated/);
-  assert.match(iss,/BackupSetupArguments/);
-  assert.match(iss,/ewWaitUntilTerminated/);
+  const checkpoint=file('scripts/windows-installer-checkpoint.mjs');
+  const smoke=file('scripts/windows-installer-install-smoke.ps1');
+  assert.match(iss,/ExtractTemporaryFile\('node\.exe'\)/);
+  assert.match(iss,/ExtractTemporaryFile\('windows-installer-checkpoint\.mjs'\)/);
   assert.match(iss,/Result := String\(Diagnostic\)/);
-  assert.match(configure,/\[string\]\$AppRoot/);
-  assert.match(configure,/Assert-FortLedgerBackupSeparation/);
-  assert.match(configure,/Save-FortLedgerBackupSettings/);
-  assert.match(guard,/Configure encrypted backups on a separate drive/);
-  assert.match(guard,/--require-owner-companion/);
-  assert.match(guard,/& \$node \$Verifier \$latest\.FullName/);
+  assert.match(guard,/DataProtectionScope\]::CurrentUser/);
+  assert.match(guard,/FileMode\]::CreateNew/);
+  assert.match(guard,/if \(\$LASTEXITCODE -ne 0\)/);
+  assert.match(checkpoint,/DatabaseSync\(dbFile,\{readOnly:true\}\)/);
+  assert.match(checkpoint,/await backup\(source,sqlite\)/);
+  assert.match(checkpoint,/validate\(verified\)/);
+  assert.match(checkpoint,/restoredOwner\.equals\(owner\)/);
+  assert.match(smoke,/Automatic same-PC checkpoint upgrade failed/);
+  assert.match(smoke,/Reinstall did not create a new verified checkpoint/);
   assert.doesNotMatch(guard+iss,/taskkill|Stop-Process|Remove-Item|git reset --hard|skip-backup/i);
 });
 
-test('changing the Inno app directory cannot bypass a recoverable backup for existing hotel records',()=>{
+test('any existing ledger requires checkpoint even when old program files were uninstalled',()=>{
   const guard=file('scripts/windows-installer-guard.ps1');
   assert.match(guard,/if \(\$dbExists\) \{/);
-  assert.match(guard,/not \(Test-Path -LiteralPath \(Join-Path \$InstallDirectory 'FortLedger\.exe'\)/);
-  assert.match(guard,/Select the ORIGINAL/);
-  assert.match(guard,/Import-FortLedgerBackupSettings/);
-  assert.match(guard,/--require-owner-companion/);
+  assert.match(guard,/if \(\$dbExists -xor \$authExists\)/);
+  assert.match(guard,/& \$Runtime .*\$Checkpoint \$live \$folder/);
+  assert.match(guard,/Existing local backup key cannot be unlocked/);
   assert.doesNotMatch(guard,/if \(\$dbExists -and \(Test-Path/);
+  assert.doesNotMatch(guard,/Import-FortLedgerBackupSettings|Join-Path \$InstallDirectory 'node.exe'/);
 });
