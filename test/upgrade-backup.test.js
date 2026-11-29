@@ -127,7 +127,7 @@ test('prepare endpoint is owner-only, localhost-only, serializes clicks and wait
   }
 });
 
-test('Windows installer rejects a decryptable legacy SQLite-only backup without original owner credentials',()=>fixture(async({backup,live,auth,db})=>{
+test('Encrypted recovery rejects a decryptable legacy SQLite-only backup without original owner credentials',()=>fixture(async({backup,live,auth,db})=>{
   const good=await createEncryptedBackup(db,backup,passphrase,{authFile:auth});
   const old=await createEncryptedBackup(db,backup,passphrase);
   const drill=path.resolve('src/encrypted-recovery-drill.js');
@@ -152,8 +152,10 @@ test('Windows installer rejects a decryptable legacy SQLite-only backup without 
   fs.writeFileSync(ownerArtifact,damaged);
   assert.notEqual(check(good.file).status,0,'Cryptographic tampering must always block the update');
   const guard=fs.readFileSync(new URL('../scripts/windows-installer-guard.ps1',import.meta.url),'utf8');
-  assert.match(guard,/--require-owner-companion/);
-  assert.match(guard,/\$node \$Verifier \$latest\.FullName/);
+  assert.match(guard,/& \$Runtime .*\$Checkpoint \$live \$folder/);
   const iss=fs.readFileSync(new URL('../installers/FortLedger.iss',import.meta.url),'utf8');
-  assert.match(iss,/windows-verify-owner-companion\.mjs/);
+  assert.match(iss,/windows-installer-checkpoint\.mjs/);
+  const incoming=fs.readFileSync(new URL('../scripts/windows-installer-checkpoint.mjs',import.meta.url),'utf8');
+  assert.match(incoming,/restoredOwner\.equals\(owner\)/);
+  assert.match(incoming,/fs\.renameSync\(authTemp,authTarget\)/);
 }));
