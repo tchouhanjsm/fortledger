@@ -38,6 +38,11 @@ try {
   }
   $dbExists=Test-Path -LiteralPath $db -PathType Leaf
   $authExists=Test-Path -LiteralPath $auth -PathType Leaf
+  if (((Test-Path -LiteralPath $db) -and -not $dbExists) -or
+      ((Test-Path -LiteralPath $auth) -and -not $authExists) -or
+      (-not $dbExists -and ((Test-Path -LiteralPath ($db+'-wal')) -or (Test-Path -LiteralPath ($db+'-shm'))))) {
+    throw 'Existing hotel data path is incomplete or not a regular file. Do not initialize a replacement ledger.'
+  }
   if ($dbExists -xor $authExists) {
     throw 'Hotel records and owner credentials are incomplete; stop and recover the original files.'
   }
