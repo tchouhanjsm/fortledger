@@ -24,8 +24,8 @@ function validate(file){
 }
 function authBytes(file){
  const raw=fs.readFileSync(file),record=JSON.parse(raw.toString('utf8'));
- if(record?.version!==1||!/^[a-f0-9]{32}$/.test(record.salt||'')||
-   !/^[a-f0-9]{128}$/.test(record.hash||''))throw Error('Original owner credentials are invalid.');
+ if(record?.version!==1||typeof record.salt!=='string'||!/^[a-f0-9]{32}$/.test(record.salt)||
+   typeof record.hash!=='string'||!/^[a-f0-9]{128}$/.test(record.hash))throw Error('Original owner credentials are invalid.');
  return raw;
 }
 function seal(bytes,secret){
