@@ -22,6 +22,7 @@ SolidCompression=yes
 WizardStyle=modern
 DisableProgramGroupPage=yes
 UsePreviousAppDir=yes
+DisableDirPage=yes
 SetupIconFile=..\dist\windows\app\fortledger.ico
 UninstallDisplayIcon={app}\FortLedger.exe
 AppMutex=Local\FortLedgerDesktopTray
