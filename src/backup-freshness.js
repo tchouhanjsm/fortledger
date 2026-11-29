@@ -27,7 +27,7 @@ export function backupFreshness({env=process.env,now=new Date()}={}){
     const localOnly=env.FORTLEDGER_BACKUP_LOCAL_ONLY==='1';
     return {state:'recent',needs_attention:localOnly,
       detail:localOnly?
-        'Recent encrypted emergency backup exists on THIS Windows PC only. A separate protected drive is still required for disaster recovery and software upgrades.':
+        'Recent encrypted emergency backup exists on THIS Windows PC only. A separate protected drive is needed for independent disaster recovery, not routine compatible updates.':
         'A recent encrypted backup file exists; restore integrity is not confirmed'};
   }catch{return {state:'unavailable',needs_attention:true,
     detail:'Cannot inspect the configured encrypted backup directory'};}
