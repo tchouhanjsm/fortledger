@@ -9,6 +9,13 @@ $live=Join-Path $env:LOCALAPPDATA 'FortLedger\data'
 $db=Join-Path $live 'fortledger.sqlite'
 $auth=Join-Path $live 'admin-auth.json'
 try {
+  $app=[IO.Path]::GetFullPath($InstallDirectory).TrimEnd('\')
+  $protectedProfile=[IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'FortLedger')).TrimEnd('\')
+  if ($app.Equals($protectedProfile,[StringComparison]::OrdinalIgnoreCase) -or
+      $app.StartsWith($protectedProfile+'\',[StringComparison]::OrdinalIgnoreCase) -or
+      $protectedProfile.StartsWith($app+'\',[StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Program installation folder must be separate from the FortLedger hotel data and backup profile.'
+  }
   if (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue) {
     $listeners=@(Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue)
     if ($listeners.Count -gt 0) {
