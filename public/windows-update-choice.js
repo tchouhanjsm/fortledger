@@ -31,15 +31,15 @@ export function chooseWindowsUpdateAction(state,readiness){
     guidance:changed?
       'The available update changed during verification. Check for updates again before applying or downloading it.':
       inPlace?
-      'Apply the CI-approved source-only update and restart. No installer download or startup verification gate is needed; a clean transaction drain and recoverable backup remain mandatory.':
+      'Finish staff work, then apply the update. FortLedger verifies an encrypted checkpoint before restarting. No installer is needed.':
       nativeFallback?
-      'This revision requires a verified installer upgrade. Finish work and close FortLedger safely. The compatible installer automatically prepares and verifies a fresh encrypted checkpoint; independent disaster recovery remains recommended.':
+      'Finish staff work and close FortLedger before running the verified installer. Setup creates and verifies an encrypted checkpoint automatically.':
       source&&matchingReadiness&&readiness.installer_required===true?
       'This revision requires an installer; the exact verified installer is not yet available. Do not download an older build.':
       source?
-      'Local source update is not ready. Review the safety blockers. A compatible code patch requires no installer.':
+      'Resolve the items below, then check for updates again.':
       candidate?
-      'Code-only update is not ready for this installed Windows build. Review the listed reasons below. Do not repeatedly download or run the installer while the application is open. A one-time V7 bootstrap or a native-component upgrade may require a verified installer.':
+      'Review the items below. If you use the verified installer, finish staff work and close FortLedger first.':
       'No newer verified Windows installer candidate is available. Existing hotel records are unchanged.'
   };
 }
