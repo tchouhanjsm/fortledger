@@ -44,7 +44,14 @@ Source: "..\scripts\windows-installer-checkpoint.mjs"; Flags: dontcopy
 Source: "..\dist\windows\app\node.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\windows\app\*"; DestDir: "{app}"; Excludes: "node.exe"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[Tasks]
+Name: "startatlogin"; Description: "Open FortLedger in my browser when I sign in to Windows"; Flags: unchecked
+
+[InstallDelete]
+Type: files; Name: "{userstartup}\FortLedger - Open local desk.lnk"; Tasks: not startatlogin
+
 [Icons]
+Name: "{userstartup}\FortLedger - Open local desk"; Filename: "{app}\FortLedger.exe"; WorkingDir: "{app}"; Tasks: startatlogin
 Name: "{autoprograms}\FortLedger"; Filename: "{app}\FortLedger.exe"; WorkingDir: "{app}"; Comment: "Open the local hotel application"
 Name: "{autodesktop}\FortLedger"; Filename: "{app}\FortLedger.exe"; WorkingDir: "{app}"; Comment: "Start FortLedger and open the hotel login"
 

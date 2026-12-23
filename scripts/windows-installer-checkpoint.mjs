@@ -79,7 +79,9 @@ export async function prepareInstallerCheckpoint({live,folder,secret}){
   if(!complete)console.error('Automatic checkpoint did not complete; program files must not be replaced.');
  }
 }
-if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+// Windows may resolve a different drive-letter case or short path for the module.
+if(process.argv[1] && fs.existsSync(process.argv[1]) &&
+   fs.realpathSync.native(process.argv[1])===fs.realpathSync.native(fileURLToPath(import.meta.url))){
  try{
   await prepareInstallerCheckpoint({live:process.argv[2],folder:process.argv[3],secret:process.env.FORTLEDGER_BACKUP_PASSPHRASE});
   console.log('PASS: fresh paired encrypted installer checkpoint authenticated and SQLite restore verified.');
