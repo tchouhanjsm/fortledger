@@ -44,7 +44,9 @@ test('HTTP combined settlement exposes split-method configuration but not bank r
   await new Promise(resolve=>server.once('listening',resolve));
   try{
     const base='http://127.0.0.1:'+server.address().port;
+    const review=getGuestFolio(db,bookingId).review;
     const post=async body=>{
+      body.review=review;
       const res=await fetch(base+'/api/bookings/'+bookingId+'/folio/settle-combined',{
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       return {status:res.status,data:await res.json()};

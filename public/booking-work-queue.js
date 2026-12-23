@@ -7,7 +7,7 @@ export function matchesWorkQueue(booking,filter,today){
     case 'departures':return booking.status==='checked_in'&&booking.checkout<=today;
     case 'unassigned':return booking.status==='reserved'&&assigned<Number(booking.rooms_count);
     case 'outstanding':return booking.status!=='cancelled'&&
-      Number(booking.due_paise)>0;
+      (Number(booking.due_paise)>0||Number(booking.restaurant_due_paise)>0);
     default:return true;
   }
 }

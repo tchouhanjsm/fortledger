@@ -7,12 +7,11 @@ This is an operating procedure for seven rooms, not a compliance certificate. Ne
 From the installed FortLedger folder, run `npm run doctor`, `npm run recovery:drill` and `npm run release:check`. The release check intentionally returns a failure exit code while physical and accountant release gates are pending; do not turn this exit code off merely to make CI green. For a JSON status without private guest rows, use `npm run release:check -- --json`.
 
 ## 2. Test recovery from actual encrypted backup
-1. Copy the encrypted `.flbk` from the **separate external drive** to an offline verification location and confirm the original drive is safely retained. Do not use the sole copy of backups.
-2. Supply the backup passphrase via `FORTLEDGER_BACKUP_PASSPHRASE` in the local shell; never include it in CLI args, commits or screenshots.
-3. With the original administrator credential file present in the correct external data location, run:
-   `npm run recovery:encrypted-drill -- "/absolute/path/to/fortledger-backup.flbk"`.
-4. The drill authenticates the supplied encrypted artifact, performs a **temporary restore**, verifies every SQLite table/row by fingerprint and confirms credential-copy consistency. It automatically removes temporary recovered copies.
-5. This rehearsal **does not** replace a real fresh-Windows-machine drill. On a separate Windows device, install Node.js 22+, copy the app and authenticated backup, decrypt to a new candidate file, use the documented stop-the-app restore process and actually sign in as an authorised account. Verify room names, ledger, restaurant payments, printed PDF and staff permissions. Use a synthetic backup when training new staff.
+1. Copy the encrypted ledger `.flbk` and its matching owner credential `.flba` together from the external drive into an offline verification folder. Keep the originals safe.
+2. Follow [operator handover](PHASE8_OPERATOR_HANDOVER.md) for the local passphrase prompt. Keep secrets out of command arguments, logs and screenshots.
+3. On the replacement device run `npm run recovery:encrypted-drill -- "/absolute/path/to/fortledger-backup.flbk" --replacement-device`. On the original host use `--require-owner-companion` instead to include the local checks.
+4. Require a successful temporary restore and confirmation that the original owner credential is recoverable. Stop if the companion is missing, mismatched or unreadable.
+5. Complete a physical Windows restore using the handover procedure. Sign in with the original owner account and verify rooms, ledger, restaurant payments, printed PDF and staff permissions. Use synthetic records for training.
 6. Preserve proof of the actual external-drive and replacement-machine test **outside GitHub**, signed by the responsible hotel operator. No real secrets or guest names in the proof.
 
 ## 3. Epson TM-T82 — real hardware checklist

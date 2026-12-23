@@ -45,7 +45,7 @@ test('complete hotel guest journey preserves idempotency, restaurant folio and r
     assert.equal(folio.data.accommodation.due_paise,300000);
     assert.equal(folio.data.restaurant_due_paise,50000);
     assert.equal(folio.data.combined_due_paise,350000);
-    const settled=await api('/api/bookings/'+bookingId+'/folio/settle-combined','POST',{method:'upi'});
+    const settled=await api('/api/bookings/'+bookingId+'/folio/settle-combined','POST',{method:'upi',review:folio.data.review});
     assert.equal(settled.status,201);
     assert.equal(settled.data.total_paid_paise,350000);
     const after=await api('/api/bookings/'+bookingId+'/folio');

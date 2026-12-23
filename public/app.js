@@ -197,7 +197,7 @@ async function api(url,options={}){
   const data=await response.json();
   if(response.status===401&&url!=='/api/auth/status'){window.location.href='/login.html';throw new Error('Login required');}
   if(!response.ok){
-    const error=new Error(data.error||'Request failed');error.httpStatus=response.status;throw error;
+    const error=new Error(data.error||'Request failed');error.httpStatus=response.status;error.code=data.code;throw error;
   }
   return data;
 }
@@ -325,15 +325,23 @@ function renderBookings(){
     };
     stage.append(status,label('small',bookingNextActionCue(b,today),'booking-next-action'));
     const due=label('div',undefined,'money');due.append(label('strong',money(b.total_paise)),label('small','Due '+money(b.due_paise)));
+    if(b.restaurant_due_paise>0){
+      due.lastChild.textContent='Room due '+money(b.due_paise)+' · Food due '+money(b.restaurant_due_paise);
+      due.append(label('small','Total due '+money(b.due_paise+b.restaurant_due_paise)));
+    }
     const actions=label('div',undefined,'row-actions');
     const edit=label('button','Edit','secondary');edit.disabled=!can('bookings.write')||['cancelled','checked_out'].includes(b.status)||invoices.some(i=>i.booking_id===b.id);edit.onclick=()=>openEdit(b);
     const payment=label('button','+ Payment','secondary');
     payment.disabled=!can('payments.write')||b.status==='cancelled';
+    if(b.restaurant_due_paise>0){
+      payment.hidden=b.due_paise===0;
+      payment.textContent='+ Room payment';
+    }
     payment.onclick=()=>addPayment(b);
     const history=label('button','Payments','secondary');history.onclick=()=>showPayments(b);
     const proforma=label('button','Proforma PDF','secondary');proforma.disabled=b.status==='cancelled';
     proforma.onclick=()=>createInvoice(b);
-    const folioButton=label('button','Guest folio','secondary');folioButton.onclick=()=>showFolio(b);
+    const folioButton=label('button',b.restaurant_due_paise>0?'Review balance':'Guest folio','secondary');folioButton.onclick=()=>showFolio(b);
     const refundButton=label('button','Record refund','secondary');
     refundButton.disabled=!can('refunds.write');
     refundButton.onclick=()=>recordPaymentRefund(b);
@@ -370,7 +378,7 @@ function renderBookings(){
     row.append(guest,dates,stage,due,actions);list.append(row);
   }
   $('#stat-bookings').textContent=bookings.filter(b=>b.status!=='cancelled').length;
-  $('#stat-due').textContent=money(bookings.filter(b=>b.status!=='cancelled').reduce((total,b)=>total+b.due_paise,0));
+  $('#stat-due').textContent=money(bookings.filter(b=>b.status!=='cancelled').reduce((total,b)=>total+b.due_paise+(b.restaurant_due_paise||0),0));
 }
 // Incrementally expand only visible DOM cards; every record remains in memory
 // for full search, availability, calendar, payments and invoice views.
@@ -775,6 +783,7 @@ function renderTodayAttention(today){
       $('#home-closing').open=true;
       const date=$('#daily-close-form').elements.namedItem('business_date');
       date.value=closeAttention[0].business_date;
+      dateChoices.add('daily-close-form');
       void renderDailyClose();
       workspaceNavigator.navigate('dashboard','home-closing');
     };
@@ -806,7 +815,7 @@ function renderDeskActions(){
     action('desk-receive','Receive money','Choose an outstanding stay',()=>openFilteredBookingQueue('outstanding'));
   if(can('finance.write'))action('desk-pay','Pay money','Record an expense or print a voucher',()=>{
     const panel=$('#home-expenses');
-    panel.open=true;
+    syncDeskDates();panel.open=true;
     $('#expense-amount').focus({preventScroll:true});
     panel.scrollIntoView({block:'start'});
   });
@@ -852,7 +861,7 @@ function renderDashboard(){
     ['In-house rooms',stays.in_house_rooms+' / 7','Guests actually checked in'],
     ['Arrivals pending',stays.arrivals_pending,'Reservations awaiting check-in today'],
     ['Departures pending',stays.departures_pending,'Checked-in departures due or overdue'],
-    ['Outstanding',money(stays.guest_outstanding_paise),'Active guest booking balances']
+    ['Outstanding',money(stays.guest_outstanding_paise),'Room and linked food balances']
   ]:[
     ['Food bills today',todaysSales.length,'Saved locally'],
     ['Gross today',money(todaysSales.reduce((n,b)=>n+b.total_paise,0)),'Recorded sales'],
@@ -963,6 +972,7 @@ function renderShiftHandover(today){
       if(entry.kind==='closing'){
         $('#home-closing').open=true;
         $('#daily-close-form').elements.namedItem('business_date').value=entry.record_id;
+        dateChoices.add('daily-close-form');
         void renderDailyClose();
         return workspaceNavigator.navigate('dashboard','home-closing');
       }
@@ -1019,65 +1029,77 @@ async function renderRoomPerformance(){
 $('#room-performance-form').onsubmit=async event=>{
   event.preventDefault();await renderRoomPerformance();
 };
-let cashbookRevision=0;
-async function renderCashbook(){
-  const revision=++cashbookRevision;
+let financeRevision=0,deskDay='';
+const dateChoices=new Set();
+function syncDeskDates(){
+  const today=hotelToday();
+  if(deskDay!==today){
+    deskDay=today;
+    $('#desk-date').textContent=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',
+      weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(new Date());
+  }
+  if(!dateChoices.has('register'))$('#cashbook-date').value=today;
+  for(const id of ['expense-form','daily-close-form']){
+    const form=$('#'+id);
+    if(!dateChoices.has(id)&&!form.dataset.dirty)form.elements.business_date.value=today;
+  }
+  return today;
+}
+for(const id of ['expense-form','daily-close-form']){
+  const form=$('#'+id);
+  form.addEventListener('input',event=>{
+    if(event.target.name==='business_date')dateChoices.add(id);
+    else form.dataset.dirty='1';
+  });
+}
+function displayCashbook(entries){
   const list=$('#cashbook-rows'),status=$('#cashbook-status');
-  list.replaceChildren();status.textContent='';
-  if(!can('finance.read')||!$('#home-cashbook').open)return;
+  list.replaceChildren();
   const date=$('#cashbook-date').value,method=$('#cashbook-method').value;
   const department=$('#cashbook-department').value;
   if(!date){status.textContent='Choose a business date.';return;}
-  status.textContent='Loading register…';
-  try{
-    const entries=await api('/api/finance/cashbook?date='+encodeURIComponent(date));
-    if(revision!==cashbookRevision)return;
-    const rows=document.createDocumentFragment();
-    let received=0,paid=0;
-    for(const item of entries){
-      if((method&&method!==item.method)||(department&&department!==item.department))continue;
-      const amount=item.signed_paise;
-      if(amount<0)paid-=amount;else received+=amount;
-      if(!Number.isSafeInteger(received)||!Number.isSafeInteger(paid))
-        throw new Error('Register total exceeds the supported range.');
-      const row=label('div',undefined,'cashbook-row');
-      const ref=item.kind==='Expense'?voucherNumber({business_date:date,id:item.source_id}):'#'+item.source_id;
-      const source=label('div');
-      source.append(label('strong',item.party||item.kind),label('small',item.kind+' '+ref));
-      row.append(source,label('span',item.department,'book-dept'),label('span',item.method.toUpperCase(),'book-method'),
-        label('strong',(amount>0?'+':'')+money(amount),amount<0?'outflow':'inflow'));
-      rows.append(row);
-    }
-    status.textContent=rows.childElementCount?
-      'In '+money(received)+' · Out '+money(paid)+' · Change '+money(received-paid):
-      'No entries match these filters.';
-    list.append(rows);
-  }catch(error){if(revision===cashbookRevision)status.textContent=error.message;}
+  const rows=document.createDocumentFragment();
+  let received=0,paid=0;
+  for(const item of entries){
+    if((method&&method!==item.method)||(department&&department!==item.department))continue;
+    const amount=item.signed_paise;
+    if(amount<0)paid-=amount;else received+=amount;
+    if(!Number.isSafeInteger(received)||!Number.isSafeInteger(paid))
+      throw new Error('Register total exceeds the supported range.');
+    const row=label('div',undefined,'cashbook-row');
+    const ref=item.kind==='Expense'?voucherNumber({business_date:date,id:item.source_id}):'#'+item.source_id;
+    const source=label('div');
+    source.append(label('strong',item.party||item.kind),label('small',item.kind+' '+ref));
+    row.append(source,label('span',item.department,'book-dept'),label('span',item.method.toUpperCase(),'book-method'),
+      label('strong',(amount>0?'+':'')+money(amount),amount<0?'outflow':'inflow'));
+    rows.append(row);
+  }
+  status.textContent=rows.childElementCount?
+    'In '+money(received)+' · Out '+money(paid)+' · Change '+money(received-paid):
+    'No entries match these filters.';
+  list.append(rows);
 }
-$('#home-cashbook').ontoggle=renderCashbook;
-$('#cashbook-date').onchange=renderCashbook;
-$('#cashbook-method').onchange=renderCashbook;
-$('#cashbook-department').onchange=renderCashbook;
-$('#cashbook-refresh').onclick=renderCashbook;
+$('#home-cashbook').ontoggle=renderCollections;
+$('#cashbook-date').onchange=()=>{dateChoices.add('register');void renderCollections();};
+$('#cashbook-method').onchange=renderCollections;
+$('#cashbook-department').onchange=renderCollections;
+$('#cashbook-refresh').onclick=renderCollections;
 async function renderCollections(){
+  const revision=++financeRevision;
+  const today=syncDeskDates();
   $('#home-cashbook').hidden=!can('finance.read');
-  if(!$('#cashbook-date').value)$('#cashbook-date').value=hotelToday();
-  if($('#home-cashbook').open)void renderCashbook();
   const panel=$('#home-collections');
   $('#home-expenses').hidden=!can('finance.write');
   $('#home-closing').hidden=!can('finance.write');
   if(!can('finance.read')){panel.hidden=true;return;}
   panel.hidden=false;
-  const parts=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{
-    timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'
-  }).formatToParts(new Date()).filter(x=>x.type!=='literal').map(x=>[x.type,x.value]));
-  const today=parts.year+'-'+parts.month+'-'+parts.day;
-  const businessDate=$('#expense-form').elements.namedItem('business_date');
-  if(!businessDate.value)businessDate.value=today;
-  const closingDate=$('#daily-close-form').elements.namedItem('business_date');
-  if(!closingDate.value)closingDate.value=today;
+  const register=$('#home-cashbook').open?$('#cashbook-date').value:'';
+  $('#cashbook-rows').replaceChildren();
+  $('#cashbook-status').textContent=register?'Updating…':'Choose a business date.';
   try{
-    const report=await api('/api/finance/daily?date='+today);
+    const report=await api('/api/finance/daily?date='+today+(register?'&register='+encodeURIComponent(register):''));
+    if(revision!==financeRevision)return;
+    if(register)displayCashbook(report.entries);
     const preview=prepareDailyClosing(report);
     $('#home-cash-change').textContent=money(preview.cash_net_movement_paise);
     $('#home-collections-net').textContent=money(report.net_collections_paise);
@@ -1086,6 +1108,9 @@ async function renderCollections(){
     $('#desk-warning').hidden=!report.unrecorded_method_paise;
     $('#desk-warning').textContent='Review missing payment method · '+money(report.unrecorded_method_paise);
   }catch(error){
+    if(revision!==financeRevision)return;
+    $('#cashbook-status').textContent='Refresh failed. Check the register before collecting.';
+    $('#cashbook-rows').replaceChildren();
     for(const id of ['home-cash-change','home-collections-net','desk-out','home-collections-note'])
       $('#'+id).textContent='—';
     $('#desk-warning').hidden=false;
@@ -1192,27 +1217,78 @@ async function renderExpenseList(){
     }
   }catch(error){if(request!==expenseListRequest)return;list.append(label('p','Expense history unavailable: '+error.message,'muted'));}
 }
+// Store only the pending ID in the current tab, scoped to this host and operator.
+// A lost response, reload or equivalent edit must never mint a fresh ID.
+function expenseKey(){return 'fortledger.expense.'+currentUser.id+'.'+currentUser.username;}
+let checkingExpense=false;
+async function recoverExpense(){
+  if(!can('finance.write')||checkingExpense)return;
+  const form=$('#expense-form'),message=$('#expense-message'),button=form.querySelector('[type=submit]');
+  if(button.disabled)return;
+  const key=expenseKey();
+  let id;
+  try{id=sessionStorage.getItem(key);}catch{return;}
+  if(!id)return;
+  checkingExpense=true;button.disabled=true;
+  try{
+    const {expense}=await api('/api/finance/expense-attempt/'+encodeURIComponent(id));
+    if(key!==expenseKey()||sessionStorage.getItem(key)!==id)return;
+    if(!expense){
+      message.textContent='Previous save unconfirmed. Retry the original expense here with the same reference.';
+      return;
+    }
+    const next=label('button','Start a separate expense','secondary');
+    next.type='button';
+    next.onclick=()=>{
+      if(sessionStorage.getItem(key)!==id)return;
+      sessionStorage.removeItem(key);
+      form.reset();delete form.dataset.dirty;dateChoices.delete(form.id);
+      syncDeskDates();updateVendorSelection();message.replaceChildren();button.disabled=false;
+      void renderExpenseList();$('#expense-amount').focus();
+    };
+    message.replaceChildren('Already saved · '+expense.business_date+' · '+money(expense.amount_paise)+' · ',
+      voucherButton(expense),' ',next);
+    void renderCollections();void renderExpenseList();
+  }catch{message.textContent='Cannot verify the previous expense. Retry only the original entry.';}
+  finally{checkingExpense=false;button.disabled=Boolean(message.querySelector('button'));}
+}
+$('#home-expenses').addEventListener('toggle',()=>{
+  if($('#home-expenses').open){syncDeskDates();void recoverExpense();void renderExpenseList();}
+});
 $('#expense-form').onsubmit=async event=>{
   event.preventDefault();
   const form=event.currentTarget,message=$('#expense-message'),button=form.querySelector('[type=submit]');
+  if(button.disabled||checkingExpense)return;
   const values=Object.fromEntries(new FormData(form));
-  const request_id=form.dataset.pendingRequestId||crypto.randomUUID();
-  form.dataset.pendingRequestId=request_id;
-  button.disabled=true;message.textContent='';
+  if(values.business_date!==hotelToday()&&!confirm('Record expense for '+values.business_date+' instead of today?'))return;
+  const key=expenseKey();
+  let request_id;
   try{
-    const saved=await api('/api/finance/expenses',{method:'POST',body:JSON.stringify({...values,request_id})});
-    delete form.dataset.pendingRequestId;
+    request_id=sessionStorage.getItem(key)||crypto.randomUUID();
+    sessionStorage.setItem(key,request_id);
+  }catch{message.textContent='Cannot retain a safe retry reference. Enable browser session storage before saving.';return;}
+  button.disabled=true;message.textContent='';
+  const controls=[...form.elements].filter(field=>field.name&&!field.disabled);
+  controls.forEach(field=>field.disabled=true);
+  let saved,conflict=false;
+  try{
+    saved=await api('/api/finance/expenses',{method:'POST',body:JSON.stringify({...values,request_id})});
+    sessionStorage.removeItem(key);
     form.elements.namedItem('amount').value='';
     payeeField.value='';updateVendorSelection();void refreshVendorNames();
     form.elements.namedItem('note').value='';
-    message.replaceChildren('Expense saved. ',voucherButton(saved));
-    await Promise.all([renderCollections(),renderExpenseList(),renderDailyClose()]);
-  }catch(error){message.textContent=error.message;}
-  finally{button.disabled=false;}
+    delete form.dataset.dirty;dateChoices.delete(form.id);
+    message.replaceChildren(saved.already_recorded?'Original expense recovered. ':'Expense saved. ',voucherButton(saved));
+  }catch(error){
+    conflict=error.code==='EXPENSE_CONFLICT';
+    message.textContent=error.message+' · Retry the original expense here. The reference is retained.';
+  }finally{button.disabled=false;controls.forEach(field=>field.disabled=false);}
+  if(saved)await Promise.all([renderCollections(),renderExpenseList(),renderDailyClose()]);
+  else if(conflict)await recoverExpense();
 };
 $('#expense-form').oninput=()=>{
-  delete $('#expense-form').dataset.pendingRequestId;
-  $('#expense-message').replaceChildren();
+  if(!$('#expense-form [type=submit]').disabled&&$('#expense-message .voucher-print'))
+    $('#expense-message').replaceChildren();
 };
 $('#expense-form').elements.namedItem('business_date').onchange=renderExpenseList;
 let closingPreparationRevision=0;
@@ -1268,7 +1344,7 @@ async function renderDailyClosePreparation(){
   }
 }
 $('#home-closing').addEventListener('toggle',()=>{
-  if($('#home-closing').open)void renderDailyClosePreparation();
+  if($('#home-closing').open){syncDeskDates();void renderDailyClose();void renderDailyClosePreparation();}
   else closingPreparationRevision++;
 });
 async function renderDailyClose(){
@@ -1333,7 +1409,7 @@ $('#daily-close-form').onsubmit=async event=>{
   event.preventDefault();
   const form=event.currentTarget,message=$('#daily-close-message'),
     button=form.querySelector('[type=submit]');
-  if(!confirm('Record final day closing? Existing closing entries cannot be edited or silently overwritten.'))return;
+  if(!confirm('Record final closing for '+form.elements.business_date.value+'? Existing closings cannot be overwritten.'))return;
   const input=Object.fromEntries(new FormData(form));
   const request_id=form.dataset.pendingRequestId||crypto.randomUUID();
   form.dataset.pendingRequestId=request_id;
@@ -4408,8 +4484,16 @@ function folioSettlementIntent(key,details){
   pendingFolioSettlements.set(key,{serialized,body});
   return body;
 }
+let reviewedFolio=null,folioRevision=0;
 async function refreshFolio(){
+  const revision=++folioRevision;
+  reviewedFolio=null;
+  $('#folio-combined').disabled=true;
+  $('#folio-room-bills').replaceChildren();
+  $('#folio-summary').textContent='Loading balances…';
   const data=await api('/api/bookings/'+activeFolioBooking+'/folio');
+  if(revision!==folioRevision||data.booking_id!==activeFolioBooking)return;
+  reviewedFolio=data;
   $('#folio-name').textContent=data.guest_name;
   $('#folio-summary').textContent='Accommodation due '+money(data.accommodation.due_paise)+
     ' · Restaurant room charges due '+money(data.restaurant_due_paise)+
@@ -4485,23 +4569,37 @@ $('#folio-accommodation-method').onchange=()=>{
 $('#close-folio').onclick=()=>$('#folio-dialog').close();
 $('#folio-combined').onclick=async()=>{
   const message=$('#folio-message');
-  if(!confirm('Record full accommodation and unpaid restaurant balance as paid?'))return;
+  const data=reviewedFolio;
+  if(!data||data.booking_id!==activeFolioBooking)return;
+  const details={review:data.review,method:$('#folio-method').value,
+    accommodation_method:$('#folio-accommodation-method').value,
+    bank_reference:$('#folio-bank-reference').value.trim()};
+  const summary=[data.guest_name,
+    data.accommodation.due_paise?'Room '+money(data.accommodation.due_paise)+' · '+details.accommodation_method.toUpperCase()+
+      (details.accommodation_method==='bank'?' '+details.bank_reference:''):'',
+    data.restaurant_due_paise?'Food '+money(data.restaurant_due_paise)+' · '+details.method.toUpperCase():'',
+    'Record '+money(data.combined_due_paise)+' received?'].filter(Boolean).join('\n');
+  if(!confirm(summary))return;
   const button=$('#folio-combined');button.disabled=true;
   try{
     const bookingId=activeFolioBooking,key='combined:'+bookingId;
-    const body=folioSettlementIntent(key,{
-      method:$('#folio-method').value,
-      accommodation_method:$('#folio-accommodation-method').value,
-      bank_reference:$('#folio-bank-reference').value.trim()
-    });
+    const body=folioSettlementIntent(key,details);
     const result=await api('/api/bookings/'+bookingId+'/folio/settle-combined',{
       method:'POST',body:JSON.stringify(body)});
     pendingFolioSettlements.delete(key);
     message.textContent=result.already_recorded?
       'Original combined settlement recovered; no second payment recorded.':
       'Combined payment saved. No duplicate charges recorded.';
-    await load();await refreshFolio();
-  }catch(e){message.textContent='Payment outcome not confirmed: '+e.message+
+    try{await load();await refreshFolio();}catch{message.textContent+=' Payment saved. Refresh the ledger.';}
+  }catch(e){
+    if(e.httpStatus===409||e.httpStatus===400){
+      pendingFolioSettlements.delete('combined:'+data.booking_id);
+      if(activeFolioBooking!==data.booking_id)return;
+      message.textContent=e.message;
+      try{await refreshFolio();}catch{message.textContent+=' Reopen the folio to refresh.';}
+      return;
+    }
+    message.textContent='Payment outcome not confirmed: '+e.message+
     '. Inspect the folio or retry unchanged details before recording another payment.';
     button.disabled=false;}
 };
@@ -4701,8 +4799,16 @@ $('#refresh-workspace').onclick=async()=>{
 window.addEventListener('online',()=>{void probeServerConnection();});
 window.addEventListener('offline',()=>setConnectionStatus('lost'));
 document.addEventListener('visibilitychange',()=>{
-  if(!document.hidden){void probeServerConnection();refreshOwnerUpdateNotice();}
+  if(!document.hidden){void probeServerConnection();refreshOwnerUpdateNotice();void resumeMoneyDesk();}
+
 });
+async function resumeMoneyDesk(){
+  if(!currentUser||!can('finance.read'))return;
+  await renderCollections();
+  if($('#home-expenses').open)void renderExpenseList();
+  if($('#home-closing').open){void renderDailyClose();void renderDailyClosePreparation();}
+}
+setInterval(()=>{if(!document.hidden&&deskDay!==hotelToday())void resumeMoneyDesk();},15000);
 // Lightweight read-only connectivity check; never queues or replays financial writes.
 setInterval(()=>{if(!document.hidden)void probeServerConnection();},45000);
 setInterval(()=>{if(!document.hidden)refreshOwnerUpdateNotice();},6*60*60*1000);

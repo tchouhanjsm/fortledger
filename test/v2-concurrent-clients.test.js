@@ -47,10 +47,11 @@ test('simultaneous staff clients cannot duplicate a booking, restaurant charge, 
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM restaurant_bills').get().n,1);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM restaurant_bill_requests').get().n,1);
 
+    const {review}=await (await fetch(base+'/api/bookings/'+bookingId+'/folio')).json();
     const settled=await Promise.all(Array.from({length:2},()=>
-      post('/api/bookings/'+bookingId+'/folio/settle-combined','POST',{method:'cash'})));
+      post('/api/bookings/'+bookingId+'/folio/settle-combined','POST',{method:'cash',review})));
     assert.equal(settled.filter(result=>result.status===201).length,1);
-    assert.equal(settled.filter(result=>result.status===400).length,1);
+    assert.equal(settled.filter(result=>result.status===409).length,1);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM restaurant_settlements').get().n,1);
     assert.equal((await (await fetch(base+'/api/bookings/'+bookingId+'/folio')).json()).combined_due_paise,0);
   }finally{await new Promise(resolve=>server.close(resolve));db.close();}

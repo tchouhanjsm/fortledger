@@ -335,6 +335,11 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
   app.get('/api/finance/vendors',(req,res)=>{
     res.json(req.query.payee===undefined?vendorNames(db):vendorHistory(db,req.query.payee));
   });
+  app.get('/api/finance/expense-attempt/:id',(req,res)=>{
+    const found=db.prepare('SELECT * FROM expenses WHERE request_id=? AND actor_username=? AND (actor_id IS ? OR actor_id IS NULL)')
+      .get(req.params.id,req.actor.username,req.actor.id);
+    res.json({expense:found??null});
+  });
   app.get('/api/finance/expenses',(req,res,next)=>{
     try{res.json(listExpenses(db,req.query.date));}catch(error){next(error);}
   });
@@ -342,13 +347,21 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
     try{
       const saved=recordExpense(db,req.body,req.actor);
       res.status(saved.already_recorded?200:201).json(saved);
-    }catch(error){next(error);}
+    }catch(error){
+      if(error.code==='EXPENSE_CONFLICT')return res.status(400).json({code:error.code,error:error.message});
+      next(error);
+    }
   });
   app.get('/api/finance/cashbook',(req,res,next)=>{
     try{res.json(dailyCashbook(db,req.query.date));}catch(error){next(error);}
   });
   app.get('/api/finance/daily',(req,res,next)=>{
-    try{res.json(dailyCollections(db,req.query.date));}
+    try{
+      const {date,register}=req.query;
+      if(register===undefined)return res.json(dailyCollections(db,date));
+      // One read transaction for the two visible panels, even with concurrent tills.
+      res.json(db.transaction(()=>({...dailyCollections(db,date),entries:dailyCashbook(db,register)}))());
+    }
     catch(error){next(error);}
   });
   app.get('/api/finance/restaurant/reconciliation.csv',(req,res,next)=>{
@@ -375,7 +388,10 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
   app.post('/api/bookings/:id/folio/settle-combined',(req,res,next)=>{
     try{
       if(authRecord)requireFinancialRequestId(req.body);
+      if(typeof req.body.review!=='string'||!req.body.review)
+        return res.status(409).json({error:'Open the latest folio before settling.'});
       const result=settleCombined(db,Number(req.params.id),req.body.method,req.actor,{
+        review:req.body.review,
         accommodation_method:req.body.accommodation_method??req.body.method,
         bank_reference:req.body.bank_reference??'',request_id:req.body.request_id
       });
@@ -733,6 +749,11 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
   app.get('/api/bookings', (req,res)=>{
     const q=String(req.query.q||'').toLowerCase().slice(0,100);
     const items=getBookings.all();
+    const foodDue=new Map(db.prepare(`
+      SELECT b.booking_id, SUM(b.total_paise) AS due
+      FROM restaurant_bills b LEFT JOIN restaurant_settlements s ON s.restaurant_bill_id=b.id
+      WHERE b.payment_method='room' AND b.booking_id IS NOT NULL AND s.id IS NULL
+      GROUP BY b.booking_id`).all().map(row=>[row.booking_id,row.due]));
     const allocated=new Map();
     for(const a of allocationsQuery.all()){
       if(!allocated.has(a.booking_id))allocated.set(a.booking_id,[]);
@@ -740,7 +761,7 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
     }
     res.json(items.map(b=>{
       const assigned=allocated.get(b.id)||[];
-      return {...b,room_ids:assigned.map(x=>x.room_id),
+      return {...b,restaurant_due_paise:foodDue.get(b.id)||0,room_ids:assigned.map(x=>x.room_id),
         assigned_room:assigned.length?assigned.map(x=>x.name).join(', '):null,
         ...adjustedAccommodation(db,b,bookingTotals(b))};
     }).filter(b=>!q||[b.guest_name,b.company_name,b.category,b.assigned_room||''].some(x=>x.toLowerCase().includes(q))));
@@ -875,7 +896,7 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
     }catch(error){next(error);}
   });
   app.use((err,req,res,_next)=>{
-    const isConflict=/availability|capacity|already assigned|Not enough|^Room out of service|^Assigned room is out of service|Existing room assignment conflicts|reservations exceed|Menu price or GST rate changed since review|Menu availability changed since review|Menu changed after the built-in preview|Restaurant table visibility changed since review|Restaurant table setup changed since preview|Dining table is no longer available|Menu item not found or unavailable/i.test(err.message);
+    const isConflict=/^Folio changed since review|availability|capacity|already assigned|Not enough|^Room out of service|^Assigned room is out of service|Existing room assignment conflicts|reservations exceed|Menu price or GST rate changed since review|Menu availability changed since review|Menu changed after the built-in preview|Restaurant table visibility changed since review|Restaurant table setup changed since preview|Dining table is no longer available|Menu item not found or unavailable/i.test(err.message);
     const isDuplicate=/UNIQUE constraint/.test(err.message);
     res.status(isConflict||isDuplicate?409:400).json({error:isDuplicate?'Room name already exists':err.message});
   });

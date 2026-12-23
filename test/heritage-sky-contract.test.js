@@ -41,5 +41,5 @@ test('Cash closing remains explicit, server-sourced and stale visibly disclosed'
   assert.match(js,/close\.stale\?'alert':'status'/);
   assert.match(js,/summary\.classList\.toggle\('close-stale'/);
   assert.match(js,/api\('\/api\/finance\/closing\?date='/);
-  assert.match(js,/Record final day closing\?/);
+  assert.match(js,/Record final closing for .*business_date\.value/);
 });

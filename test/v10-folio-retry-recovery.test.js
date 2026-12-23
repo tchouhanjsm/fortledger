@@ -10,6 +10,8 @@ import {createApp} from '../src/server.js';
 import {createPasswordRecord} from '../src/auth.js';
 import {createRestaurantBill,importMenuCsv,listMenu} from '../src/restaurant.js';
 import {settleCombined,settleRoomBill,getGuestFolio} from '../src/folio.js';
+import {matchesWorkQueue} from '../public/booking-work-queue.js';
+import {stayMetrics} from '../public/stay-metrics.js';
 const actor={id:0,role:'owner',username:'owner'};
 
 function fixture(db,{advance=0}={}){
@@ -117,12 +119,20 @@ test('authenticated API requires request ID and returns 200 replay response with
     };
     const route='/api/bookings/'+bookingId+'/folio/room-bills/'+bill.id+'/settle';
     assert.equal((await post(route,{method:'card'})).status,400);
+    const stale=getGuestFolio(db,bookingId).review;
+    const bookings=async()=>await (await fetch(base+'/api/bookings',{headers:{Cookie:cookie}})).json();
+    const [guest]=await bookings();
+    assert.equal(guest.restaurant_due_paise,20000);
+    assert.equal(stayMetrics([guest],'2027-06-01').guest_outstanding_paise,470000);
     const food={method:'card',request_id:randomUUID()};
     assert.equal((await post(route,food)).status,201);
     assert.equal((await post(route,food)).status,200);
     const combined='/api/bookings/'+bookingId+'/folio/settle-combined';
     assert.equal((await post(combined,{method:'cash'})).status,400);
-    const input={method:'cash',request_id:randomUUID()};
+    assert.equal((await post(combined,{method:'cash',request_id:randomUUID()})).status,409);
+    assert.equal((await post(combined,{method:'cash',request_id:randomUUID(),review:stale})).status,409);
+    assert.equal((await bookings())[0].restaurant_due_paise,0);
+    const input={method:'cash',request_id:randomUUID(),review:getGuestFolio(db,bookingId).review};
     const first=await post(combined,input),second=await post(combined,input);
     assert.equal(first.status,201);
     assert.equal(second.status,200);
@@ -138,4 +148,31 @@ test('UI preserves one settlement key after uncertain failure and never silently
   assert.match(app,/previous\.serialized!==serialized/);
   assert.match(app,/result\.already_recorded/);
   assert.match(app,/Payment outcome not confirmed/);
+});
+test('review binds the room and food split, even when the guest total is unchanged',()=>{
+  const db=openDatabase(':memory:');
+  try{
+    const {bookingId}=fixture(db);
+    const read=()=>getGuestFolio(db,bookingId);
+    const before=read();
+    const options={request_id:randomUUID(),review:before.review};
+    const settle=()=>settleCombined(db,bookingId,'cash',actor,options);
+    const tea=()=>createRestaurantBill(db,{payment_method:'room',booking_id:bookingId,
+      items:[{menu_item_id:listMenu(db)[0].id,quantity:1}]});
+    tea();
+    assert.throws(settle,/Folio changed/);
+    db.prepare("INSERT INTO payments(booking_id,amount_paise,method) VALUES(?,10000,'upi')").run(bookingId);
+    assert.equal(read().combined_due_paise,before.combined_due_paise);
+    assert.throws(settle,/Folio changed/);
+    assert.equal(db.prepare('SELECT count(*) n FROM restaurant_settlements').get().n,0);
+    options.review=read().review;
+    const original=settle();
+    tea();
+    assert.equal(settle().settlement_group,original.settlement_group);
+    const outstanding=read();
+    assert.equal(outstanding.combined_due_paise,10000);
+    const guest={...outstanding,due_paise:outstanding.accommodation.due_paise};
+    assert.equal(matchesWorkQueue(guest,'outstanding'),true);
+    assert.equal(stayMetrics([guest],'2027-06-01').guest_outstanding_paise,10000);
+  }finally{db.close();}
 });

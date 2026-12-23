@@ -16,13 +16,13 @@ export function ensureFolioSettlementRequestSchema(db){
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`);
 }
-function executeOnce(db,{requestId,kind,bookingId,billId,method,accommodationMethod,reference},write){
+function executeOnce(db,{requestId,kind,bookingId,billId,method,accommodationMethod,reference,review},write){
   if(requestId!==undefined&&
     (typeof requestId!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(requestId)))
     throw new Error('Invalid folio settlement request ID');
   const fingerprint=requestId?createHash('sha256').update(JSON.stringify({
     kind,booking_id:bookingId,bill_id:billId??null,method,
-    accommodation_method:accommodationMethod??null,bank_reference:reference??''
+    accommodation_method:accommodationMethod??null,bank_reference:reference??'',review
   })).digest('hex'):null;
   return db.transaction(()=>{
     if(requestId){
@@ -79,7 +79,13 @@ export function getGuestFolio(db,bookingId){
   const adjustments=listAccommodationAdjustments(db,bookingId);
   const bills=roomBills(db,bookingId);
   const restaurant_due_paise=bills.filter(x=>!x.settlement_id).reduce((sum,x)=>sum+x.total_paise,0);
-  return {booking_id:bookingId,guest_name:booking.guest_name,status:booking.status,
+  // Bind the reviewed breakdown, including changes that leave the grand total unchanged.
+  const review=createHash('sha256').update(JSON.stringify({
+    booking,accommodation,adjustments,bills,invoice_discrepancy,
+    receipts:db.prepare('SELECT id,method,amount_paise FROM payments WHERE booking_id=? ORDER BY id').all(bookingId),
+    refunds:db.prepare('SELECT id,method,amount_paise FROM payment_refunds WHERE booking_id=? ORDER BY id').all(bookingId)
+  })).digest('hex');
+  return {booking_id:bookingId,guest_name:booking.guest_name,status:booking.status,review,
     accommodation,adjustments,bills,invoice_discrepancy,restaurant_due_paise,
     combined_due_paise:accommodation.due_paise+restaurant_due_paise};
 }
@@ -100,7 +106,7 @@ export function settleRoomBill(db,bookingId,billId,method,actor=null,{request_id
   });
 }
 export function settleCombined(db,bookingId,method,actor=null,{
-  accommodation_method=method,bank_reference='',request_id
+  accommodation_method=method,bank_reference='',request_id,review
 }={}){
   // Restaurant settlement remains cash/UPI/card. Accommodation can use an
   // independently reconciled bank transfer, with a mandatory human reference.
@@ -113,8 +119,11 @@ export function settleCombined(db,bookingId,method,actor=null,{
   if(accommodation_method==='bank'&&!/^[A-Za-z0-9/_ .-]{5,80}$/.test(reference))
     throw new Error('Bank transfer needs a reference (5–80 characters) for reconciliation');
   return executeOnce(db,{requestId:request_id,kind:'combined',bookingId,method,
-    accommodationMethod:accommodation_method,reference},()=>{
+    accommodationMethod:accommodation_method,reference,review},()=>{
     const folio=getGuestFolio(db,bookingId);
+    // executeOnce resolves an earlier committed receipt before testing freshness.
+    if(review!==undefined&&folio.review!==review)
+      throw new Error('Folio changed since review. Check the new amounts before confirming.');
     if(folio.status==='cancelled')throw new Error('Cancelled booking cannot be settled');
     if(folio.invoice_discrepancy)throw new Error('Proforma and booking totals disagree; manager review required before combined settlement');
     if(folio.combined_due_paise===0)throw new Error('No outstanding amount');

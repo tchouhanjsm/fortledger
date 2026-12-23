@@ -13,6 +13,7 @@ export function stayMetrics(bookings,today){
       .reduce((n,b)=>n+Number(b.rooms_count),0),
     arrivals_pending:live.filter(b=>b.status==='reserved'&&b.checkin===today).length,
     departures_pending:live.filter(b=>b.status==='checked_in'&&b.checkout<=today).length,
-    guest_outstanding_paise:live.reduce((n,b)=>n+Number(b.due_paise||0),0)
+    guest_outstanding_paise:bookings.filter(b=>b.status!=='cancelled')
+      .reduce((n,b)=>n+Number(b.due_paise||0)+Number(b.restaurant_due_paise||0),0)
   };
 }

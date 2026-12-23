@@ -56,10 +56,12 @@ export function recordExpense(db,input,actor){
   return db.transaction(()=>{
     const existing=db.prepare('SELECT * FROM expenses WHERE request_id=?').get(request_id);
     if(existing){
+      if(existing.actor_username!==actor.username||(existing.actor_id!==null&&existing.actor_id!==actor.id))
+        throw new Error('Expense request belongs to a different operator');
       if(existing.business_date!==business_date||existing.category!==category||
         existing.amount_paise!==amount_paise||existing.method!==method||
         existing.payee!==payee||existing.note!==note||existing.department!==department)
-        throw new Error('Expense request ID already used with different details');
+        throw Object.assign(new Error('Expense request ID already used with different details'),{code:'EXPENSE_CONFLICT'});
       return {...existing,already_recorded:true};
     }
     const inserted=db.prepare(`INSERT INTO expenses
