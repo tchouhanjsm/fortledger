@@ -324,19 +324,29 @@ function renderBookings(){
       if(outcome.warnings?.length)alert(outcome.warnings.join('\\n'));
     };
     stage.append(status,label('small',bookingNextActionCue(b,today),'booking-next-action'));
-    const due=label('div',undefined,'money');due.append(label('strong',money(b.total_paise)),label('small','Due '+money(outstandingFolio(b))));
-    if(Number(b.restaurant_due_paise)>0)due.append(label('small','Food due '+money(b.restaurant_due_paise)));
+    const foodDue=Number(b.restaurant_due_paise)>0;
+    const due=label('div',undefined,'money');
+    if(foodDue){
+      due.append(label('strong','Total due '+money(outstandingFolio(b))),
+        label('small','Room due '+money(b.due_paise)),label('small','Food due '+money(b.restaurant_due_paise)));
+    }else{
+      due.append(label('strong',money(b.total_paise)),label('small','Due '+money(outstandingFolio(b))));
+    }
     const actions=label('div',undefined,'row-actions');
     const edit=label('button','Edit','secondary');edit.disabled=!can('bookings.write')||['cancelled','checked_out'].includes(b.status)||invoices.some(i=>i.booking_id===b.id);edit.onclick=()=>openEdit(b);
     const payment=label('button','+ Payment','secondary');
     const pendingPayment=hasPendingPayment(b.id);
     if(pendingPayment)payment.textContent='Recover payment';
+    else if(foodDue){
+      payment.textContent='+ Room payment';
+      payment.hidden=Number(b.due_paise)===0;
+    }
     payment.disabled=!can('payments.write')||((b.status==='cancelled'||(workFilter==='outstanding'&&Number(b.due_paise)===0))&&!pendingPayment);
     payment.onclick=()=>addPayment(b);
     const history=label('button','Payments','secondary');history.onclick=()=>showPayments(b);
     const proforma=label('button','Proforma PDF','secondary');proforma.disabled=b.status==='cancelled';
     proforma.onclick=()=>createInvoice(b);
-    const folioButton=label('button',workFilter==='outstanding'&&Number(b.restaurant_due_paise)>0?'Review / settle folio':'Guest folio','secondary');folioButton.onclick=()=>showFolio(b);
+    const folioButton=label('button',workFilter==='outstanding'&&foodDue?'Review / settle folio':'Guest folio','secondary');folioButton.onclick=()=>showFolio(b);
     const refundButton=label('button','Record refund','secondary');
     refundButton.disabled=!can('refunds.write');
     refundButton.onclick=()=>recordPaymentRefund(b);
@@ -3025,6 +3035,12 @@ function hasPendingPayment(bookingId){
 function updatePaymentRecovery(){
   $('#payment-recover').hidden=paymentBookingId===null||!hasPendingPayment(paymentBookingId);
 }
+function displayRoomBalance(booking){
+  const food=Number(booking.restaurant_due_paise);
+  $('#payment-title').textContent=food>0?'Record room payment':'Record payment received';
+  $('#payment-current-due').textContent='Room due '+money(booking.due_paise)+
+    (food>0?' · Food due '+money(food)+' is separate. Use the guest folio to collect both.':'');
+}
 function addPayment(b){
   if(!can('payments.write')||paymentBusy)return;
   if(pendingFolioSettlements.has('combined:'+b.id)&&!hasPendingPayment(b.id)){
@@ -3035,7 +3051,7 @@ function addPayment(b){
   const form=$('#booking-payment-form');
   form.reset();
   $('#payment-guest').textContent=b.guest_name;
-  $('#payment-current-due').textContent='Booking outstanding: '+money(b.due_paise);
+  displayRoomBalance(b);
   $('#payment-message').textContent='';
   $('#payment-submit').disabled=b.status==='cancelled';
   updatePaymentRecovery();
@@ -3126,7 +3142,7 @@ async function paymentAction(values){
       try{
         await load();
         const fresh=bookings.find(b=>b.id===bookingId);
-        if(fresh)$('#payment-current-due').textContent='Booking outstanding: '+money(fresh.due_paise);
+        if(fresh)displayRoomBalance(fresh);
       }catch{/* No write when the review is stale. */}
     }
   }finally{
@@ -3141,7 +3157,7 @@ async function paymentAction(values){
   catch(error){alert('Payment recorded, but refresh failed: '+error.message+' Reload to review the ledger.');return;}
   if(recovered&&paymentBookingId===bookingId){
     const fresh=bookings.find(b=>b.id===bookingId);
-    if(fresh)$('#payment-current-due').textContent='Booking outstanding: '+money(fresh.due_paise);
+    if(fresh)displayRoomBalance(fresh);
   }
 }
 $('#booking-payment-form').onsubmit=event=>{

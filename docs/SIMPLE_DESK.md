@@ -97,3 +97,8 @@ A direct accommodation payment retains its opaque request ID for the signed-in o
 Recovering a previous expense or accommodation payment does not save the current form. Equivalent values (including decimal formatting such as 950 versus 950.00) are cleared after recovery. A distinct draft remains visible for review and a separate explicit submission; this prevents both duplicate retries and lost new work.
 
 Direct accommodation receipts now require the currently reviewed accommodation due, net paid and adjusted total to match inside the same server transaction. A combined settlement or other receipt/adjustment arriving first rejects the stale review without another payment. If actual excess funds arrived, the operator explicitly confirms the amount above the current due; the review and confirmation are audited. The browser requires current secure-context Web Locks for new payment/expense submissions to serialize same-origin tabs; unsupported browsers can still check saved references read-only and should use a current browser at the hotel’s secure address.
+
+
+### Collecting a stay with restaurant charges
+
+Check **Total due** against the room and food lines. Use **+ Room payment** for a room-only receipt, including a partial payment. Food stays outstanding. Use **Review / settle folio** in Receive money or **Guest folio** in Bookings to collect both. If only food remains, open the folio. Recover an unconfirmed payment before collecting again.
