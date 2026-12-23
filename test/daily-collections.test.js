@@ -28,6 +28,7 @@ test('collections group source and method by India business day without double-c
     const rows=dailyCashbook(db,'2026-12-02');
     assert.equal(rows.length,5);
     assert.equal(rows[0].kind,'Restaurant settlement');
+    assert.deepEqual(rows.map(row=>row.department),['restaurant','restaurant','hotel','hotel','hotel']);
     assert.equal(rows.reduce((sum,row)=>sum+row.signed_paise,0),report.net_cash_movement_paise);
     assert.equal(dailyCashbook(db,'2026-12-01').length,0);
     assert.throws(()=>dailyCashbook(db,'2026-02-31'),/valid YYYY-MM-DD/);

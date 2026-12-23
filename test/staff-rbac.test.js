@@ -51,6 +51,10 @@ test('owner can create staff; cashier cannot see bookings or backups and revocat
     assert.equal((await request('/api/restaurant/checked-in','GET',undefined,session.cookie)).status,200);
     assert.equal((await request('/api/bookings','GET',undefined,session.cookie)).status,403);
     assert.equal((await request('/api/invoices','GET',undefined,session.cookie)).status,403);
+    assert.equal((await request('/api/invoices/drafts')).status,401);
+    assert.equal((await request('/api/invoices/drafts','GET',undefined,session.cookie)).status,403);
+    assert.equal((await request('/api/invoices/drafts/1','GET',undefined,session.cookie)).status,403);
+    assert.equal((await request('/api/invoices/drafts','POST',{},session.cookie)).status,403);
     assert.equal((await request('/api/invoices/direct/pdf','POST',{},session.cookie)).status,403);
     assert.equal((await request('/api/backup','GET',undefined,session.cookie)).status,403);
     assert.equal((await request('/api/settings/business','GET',undefined,session.cookie)).status,403);
@@ -81,6 +85,12 @@ test('front desk can manage bookings, not refunds or hotel admin settings',async
       Cookie:cookie,'Content-Type':'application/json'
     },body:method==='GET'?undefined:'{}'});
     assert.equal((await request('/api/bookings')).status,200);
+    assert.equal((await request('/api/invoices/drafts')).status,200);
+    const saved=await fetch(base+'/api/invoices/drafts',{method:'POST',
+      headers:{Cookie:cookie,'Content-Type':'application/json'},
+      body:JSON.stringify({body:{guest_name:'Draft guest'}})});
+    assert.equal(saved.status,201);
+    assert.equal((await request('/api/invoices/drafts/'+(await saved.json()).id)).status,200);
     assert.equal((await request('/api/restaurant/menu')).status,403);
     assert.equal((await request('/api/restaurant/bills')).status,403);
     assert.equal((await request('/api/restaurant/checked-in')).status,403);

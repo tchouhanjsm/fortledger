@@ -77,3 +77,67 @@ export function listInvoices(db){
   return db.prepare("SELECT id,booking_id,kind,number,created_at,snapshot FROM invoices ORDER BY id DESC").all()
     .map(row=>({...row,snapshot:JSON.parse(row.snapshot)}));
 }
+
+// Drafts intentionally allow incomplete lines. The PDF route still requires
+// complete, validated amounts and dates. Never persist derived totals or IDs
+// from the form as booking or payment references.
+function draftText(value,max){
+  if(value==null)return '';
+  if(typeof value!=='string'||value.length>max)throw new Error('Invalid or overly long draft field');
+  return value.trim();
+}
+function draftDate(value){
+  const day=draftText(value,10);
+  if(!day)return '';
+  const date=new Date(day+'T00:00:00Z');
+  if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==day)
+    throw new Error('Enter a valid stay date');
+  return day;
+}
+function draftNumber(value,max){
+  if(value==null||value==='')return '';
+  if(max){
+    if(!['number','string'].includes(typeof value)||!/^\d{1,3}$/.test(value)||Number(value)<1||Number(value)>max)
+      throw new Error('Check the number of rooms and nights');
+  }else if(String(value).length>20||toPaise(value)>1e11)throw new Error('Amount is too high');
+  return value;
+}
+function draftBody(input){
+  const guest_name=draftText(input?.guest_name,150);
+  if(!guest_name)throw new Error('Enter a guest or group name to save this draft');
+  const checkin=draftDate(input.checkin),checkout=draftDate(input.checkout);
+  if(checkin&&checkout&&nightsBetween(checkin,checkout)>366)throw new Error('Stay exceeds 366 nights');
+  const lines=input.lines??[];
+  if(!Array.isArray(lines)||lines.length>20)throw new Error('Use up to 20 accommodation lines');
+  return {guest_name,checkin,checkout,bill_to:draftText(input.bill_to,150),
+    bill_to_address:draftText(input.bill_to_address,500),advance:draftNumber(input.advance),
+    lines:lines.map(line=>{
+      if(!line||typeof line!=='object'||Array.isArray(line))throw new Error('Invalid accommodation line');
+      return {description:draftText(line.description,200),rooms:draftNumber(line.rooms,7),
+        nights:draftNumber(line.nights,366),rate:draftNumber(line.rate)};
+    })};
+}
+export function listDirectDrafts(db){
+  return db.prepare(`SELECT id,version,json_extract(body,'$.guest_name') AS guest_name,
+    json_extract(body,'$.checkin') AS checkin,json_extract(body,'$.checkout') AS checkout
+    FROM direct_proforma_drafts ORDER BY updated_at DESC,id DESC`).all();
+}
+function decodeDraft(row){
+  return row&&{id:row.id,version:row.version,body:JSON.parse(row.body)};
+}
+export function getDirectDraft(db,id){
+  if(!/^[1-9]\d*$/.test(id)||!Number.isSafeInteger(Number(id)))return null;
+  return decodeDraft(db.prepare('SELECT id,version,body FROM direct_proforma_drafts WHERE id=?').get(Number(id)));
+}
+export function saveDirectDraft(db,input){
+  const body=JSON.stringify(draftBody(input?.body));
+  const {id,version}=input;
+  if(id==null&&version==null)
+    return decodeDraft(db.prepare('INSERT INTO direct_proforma_drafts(body) VALUES(?) RETURNING id,version,body').get(body));
+  if(!Number.isSafeInteger(id)||id<1||!Number.isSafeInteger(version)||version<1)
+    throw new Error('Draft ID and version required to update an existing draft');
+  // Compare and update in one statement so another device cannot silently overwrite this draft.
+  return decodeDraft(db.prepare(`UPDATE direct_proforma_drafts
+    SET body=?,version=version+1,updated_at=datetime('now')
+    WHERE id=? AND version=? RETURNING id,version,body`).get(body,id,version));
+}

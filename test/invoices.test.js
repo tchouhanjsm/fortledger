@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {saveDirectDraft,getDirectDraft} from '../src/invoices.js';
 import { openDatabase } from '../src/database.js';
 import { createApp } from '../src/server.js';
 
@@ -86,3 +90,69 @@ test('direct PDF does not reserve inventory, collect an advance or use a booking
     assert.equal(db.prepare('SELECT COUNT(*) n FROM '+table).get().n,0);
   assert.equal(db.prepare('SELECT last_number FROM invoice_sequence').get().last_number,0);
 }));
+
+test('partial direct drafts can be reopened, completed or copied without posting anything',()=>fixture(async({db,json,base})=>{
+  const url='/api/invoices/drafts';
+  const first=await json(url,'POST',{body:{guest_name:' Group ',checkin:'2027-12-01',
+    lines:[{rooms:'1',rate:''}],paid_paise:900000,booking_id:99}});
+  assert.equal(first.status,201);
+  const {id,version,body}=first.value;
+  assert.equal(version,1);
+  assert.deepEqual(body,{guest_name:'Group',bill_to:'',bill_to_address:'',advance:'',
+    checkin:'2027-12-01',checkout:'',lines:[{description:'',rooms:'1',nights:'',rate:''}]});
+  assert.deepEqual((await json(url+'/'+id)).value,first.value);
+  assert.deepEqual((await json(url)).value,[{id,version,guest_name:'Group',checkin:body.checkin,checkout:''}]);
+  assert.equal((await json('/api/invoices/direct/pdf','POST',body)).status,400);
+  const complete={...body,bill_to:'Agency',bill_to_address:'Example address',checkout:'2027-12-03',
+    advance:'2500.25',lines:[{description:'Heritage CP',rooms:1,nights:2,rate:'4500.50'}]};
+  const updated=await json(url,'POST',{id,version,body:complete});
+  assert.equal(updated.status,200);
+  assert.deepEqual(updated.value,{id,version:2,body:complete});
+  assert.equal((await json(url,'POST',first.value)).status,409);
+  assert.equal((await json(url,'POST',{id,body})).status,400);
+  const copy=await json(url,'POST',{body:{...complete,guest_name:'Another group'}});
+  assert.equal(copy.status,201);
+  assert.notEqual(copy.value.id,id);
+  assert.equal(copy.value.version,1);
+  assert.deepEqual((await json(url+'/'+id)).value,updated.value);
+  const pdf=await fetch(base+'/api/invoices/direct/pdf',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify(updated.value.body)});
+  assert.equal(pdf.status,200);
+  await pdf.arrayBuffer();
+  assert.equal((await json(url)).value.length,2);
+  for(const table of ['bookings','payments','invoices','expenses'])
+    assert.equal(db.prepare('SELECT count(*) n FROM '+table).get().n,0);
+  assert.equal(db.prepare('SELECT last_number FROM invoice_sequence').get().last_number,0);
+}));
+test('direct drafts reject invalid fields, IDs and out-of-range inputs',()=>fixture(async({json})=>{
+  const url='/api/invoices/drafts';
+  for(const invalid of [{guest_name:'  '},{guest_name:2},{advance:-1},{checkin:'2027-02-29'},
+    {checkin:'2027-01-01',checkout:'2026-12-31'},{bill_to_address:'x'.repeat(501)},
+    {lines:[null]},{lines:Array(21).fill({})},{lines:[{rooms:8}]},{lines:[{nights:'-1'}]},
+    {lines:[{rate:'3.456'}]},{lines:[{description:'x'.repeat(201)}]}]){
+    assert.equal((await json(url,'POST',{body:{guest_name:'Guest',...invalid}})).status,400);
+  }
+  assert.equal((await json(url+'/1234')).status,404);
+  assert.equal((await json(url+'/invalid')).status,404);
+  assert.deepEqual((await json(url)).value,[]);
+}));
+
+test('existing v13 hotel can save and reopen a draft after the additive upgrade',()=>{
+  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'fl-draft-'));
+  const file=path.join(folder,'test.sqlite');
+  let db;
+  try{
+    db=openDatabase(file);
+    db.exec('DROP TABLE direct_proforma_drafts');
+    db.close();
+    db=openDatabase(file);
+    const saved=saveDirectDraft(db,{body:{guest_name:'Draft group',advance:'0.00'}});
+    db.close();
+    db=openDatabase(file);
+    assert.deepEqual(getDirectDraft(db,saved.id),saved);
+    assert.equal(db.pragma('user_version',{simple:true}),13);
+  }finally{
+    if(db?.open)db.close();
+    fs.rmSync(folder,{recursive:true,force:true});
+  }
+});

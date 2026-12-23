@@ -20,3 +20,15 @@ export function ensureInvoiceSchema(db){
     CREATE INDEX IF NOT EXISTS idx_invoices_booking ON invoices(booking_id);
   `);
 }
+
+export function ensureDirectDraftSchema(db){
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS direct_proforma_drafts (
+      id INTEGER PRIMARY KEY,
+      version INTEGER NOT NULL DEFAULT 1 CHECK(version>0),
+      body TEXT NOT NULL CHECK(json_valid(body)),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
+  db.prepare('SELECT id,version,body,updated_at FROM direct_proforma_drafts LIMIT 0').all();
+}

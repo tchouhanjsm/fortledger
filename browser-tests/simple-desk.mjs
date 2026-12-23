@@ -17,6 +17,7 @@ try{
   await page.goto(home);
   await page.locator('#desk-pay').click();
   assert.equal(await page.evaluate(()=>document.activeElement.id),'expense-amount');
+  await page.selectOption('#expense-form [name=department]','restaurant');
   await page.fill('#expense-amount','850');
   await page.fill('#expense-form [name=payee]','Example <vendor>');
   await page.fill('#expense-form [name=note]','Vegetables');
@@ -38,6 +39,7 @@ try{
   }
   assert.equal(db.prepare('SELECT SUM(amount_paise) AS total FROM expenses').get().total,85000);
   await page.waitForFunction(()=>document.querySelector('#home-cash-change').textContent==='-₹850.00');
+  await page.selectOption('#expense-form [name=department]','hotel');
   await page.fill('#expense-amount','100');
   await page.selectOption('#expense-form [name=method]','upi');
   await page.click('#expense-form button[type=submit]');
@@ -46,6 +48,9 @@ try{
   await page.click('#home-cashbook summary');
   await page.waitForFunction(()=>document.querySelectorAll('.cashbook-row').length===2);
   assert.match(await page.innerText('#cashbook-status'),/Change -₹950.00/);
+  await page.selectOption('#cashbook-department','hotel');
+  await page.waitForFunction(()=>document.querySelector('#cashbook-status').textContent.includes('Change -₹100.00'));
+  await page.selectOption('#cashbook-department','');
   await page.selectOption('#cashbook-method','cash');
   await page.waitForFunction(()=>document.querySelectorAll('.cashbook-row').length===1);
   assert.match(await page.innerText('#cashbook-status'),/Change -₹850.00/);
@@ -60,7 +65,27 @@ try{
   assert.match(pdf.suggestedFilename(),/^PF-.*-proforma\.pdf$/);
   assert.equal(await form.isVisible(),true);
   assert.equal(db.prepare('SELECT count(*) n FROM bookings').get().n,0);
+  await page.click('#draft-save');
+  await page.waitForSelector('#draft-status:not(:empty)');
   await page.click('#cancel-invoice');
+  await page.goto(home.replace('dashboard','invoices'));
+  await page.reload();
+  await page.click('#draft-open');
+  await form.waitFor();
+  assert.equal(await form.locator('[name=advance]').inputValue(),'4500');
+  await form.locator('[name=guest_name]').fill('Edited draft');
+  await page.click('#draft-save');
+  await page.waitForSelector('#draft-status:not(:empty)');
+  await page.click('#cancel-invoice');
+  await page.click('#draft-copy');
+  await form.waitFor();
+  assert.equal(await form.locator('[name=guest_name]').inputValue(),'Edited draft');
+  assert.equal(await form.locator('[name=advance]').inputValue(),'');
+  await page.click('#draft-save');
+  await page.waitForSelector('#draft-status:not(:empty)');
+  await page.click('#cancel-invoice');
+  assert.equal(db.prepare('SELECT count(*) n FROM direct_proforma_drafts').get().n,2);
+  assert.equal(db.prepare('SELECT count(*) n FROM payments').get().n,0);
   for(const [id,focus] of [['receive','bookings'],['food','menu-search']]){
     await page.goto(home);
     await page.click('#desk-'+id);
