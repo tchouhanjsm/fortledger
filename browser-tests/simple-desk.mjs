@@ -123,6 +123,8 @@ try{
   await page.goto(home);await page.reload();await page.click('#desk-receive');
   const foodOnly=page.locator('#booking-list .booking-row').filter({hasText:'Food only balance'});
   await foodOnly.waitFor();
+  assert.equal(await foodOnly.getByRole('button',{name:/^\+ (Room payment|Payment)$/}).count(),0);
+  assert.match(await foodOnly.innerText(),/Room due ₹0.00/);
   assert.match(await foodOnly.innerText(),/Food due ₹1,500.00/);
   await foodOnly.getByRole('button',{name:'Review / settle folio'}).click();
   await page.waitForFunction(()=>document.querySelector('#folio-summary').textContent.includes('Combined due ₹1,500.00'));

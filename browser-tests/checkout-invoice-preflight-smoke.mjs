@@ -34,8 +34,13 @@ export async function runCheckoutInvoicePreflightSmoke(browser){
       await page.waitForURL(base+'/');
       await page.goto(base+'/#bookings');
       await page.waitForFunction(()=>document.querySelector('#booking-results-count')?.textContent?.includes('bookings shown'));
-      await page.locator('.booking-row').filter({hasText:'Synthetic Checkout Guest'})
-        .getByRole('button',{name:'Guest folio'}).click();
+      const row=page.locator('.booking-row').filter({hasText:'Synthetic Checkout Guest'});
+      await row.getByText('Total due ₹4,660.00').waitFor();
+      await row.getByRole('button',{name:'+ Room payment'}).click();
+      assert.match(await page.textContent('#payment-current-due'),/Room due ₹4,500.00.*Food due ₹160.00 is separate/);
+      await page.click('#payment-cancel');
+      assert.equal(db.prepare('SELECT COUNT(*) n FROM payments').get().n,0);
+      await row.getByRole('button',{name:'Guest folio'}).click();
       const review=page.locator('#folio-invoice-preflight');
       await review.locator('summary').click();
       await review.getByText('Tax invoice: held for accountant review').waitFor({state:'visible'});
