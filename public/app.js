@@ -341,7 +341,7 @@ function renderBookings(){
     const history=label('button','Payments','secondary');history.onclick=()=>showPayments(b);
     const proforma=label('button','Proforma PDF','secondary');proforma.disabled=b.status==='cancelled';
     proforma.onclick=()=>createInvoice(b);
-    const folioButton=label('button',b.restaurant_due_paise>0?'Review balance':'Guest folio','secondary');folioButton.onclick=()=>showFolio(b);
+    const folioButton=label('button','Guest folio','secondary');folioButton.onclick=()=>showFolio(b);
     const refundButton=label('button','Record refund','secondary');
     refundButton.disabled=!can('refunds.write');
     refundButton.onclick=()=>recordPaymentRefund(b);

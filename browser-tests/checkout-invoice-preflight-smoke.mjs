@@ -34,8 +34,9 @@ export async function runCheckoutInvoicePreflightSmoke(browser){
       await page.waitForURL(base+'/');
       await page.goto(base+'/#bookings');
       await page.waitForFunction(()=>document.querySelector('#booking-results-count')?.textContent?.includes('bookings shown'));
-      await page.locator('.booking-row').filter({hasText:'Synthetic Checkout Guest'})
-        .getByRole('button',{name:'Guest folio'}).click();
+      const row=page.locator('.booking-row').filter({hasText:'Synthetic Checkout Guest'});
+      assert.equal(await row.getByRole('button',{name:'+ Room payment'}).isVisible(),true);
+      await row.getByRole('button',{name:'Guest folio'}).click();
       const review=page.locator('#folio-invoice-preflight');
       await review.locator('summary').click();
       await review.getByText('Tax invoice: held for accountant review').waitFor({state:'visible'});
@@ -47,6 +48,15 @@ export async function runCheckoutInvoicePreflightSmoke(browser){
       assert.equal(db.prepare('SELECT COUNT(*) n FROM invoices').get().n,0);
       assert.deepEqual(db.prepare('SELECT * FROM restaurant_bills WHERE id=?').get(bill.id),
         originalBill,'No printed or source bill is changed by preview');
+      await page.click('#close-folio');
+      db.prepare("INSERT INTO payments(booking_id,amount_paise,method) VALUES(?,450000,'cash')").run(id);
+      await page.goto(base+'/?foodOnly=1#dashboard');
+      await page.click('#desk-receive');
+      await row.getByText(/Food due/).waitFor();
+      assert.equal(await row.getByRole('button',{name:'+ Room payment'}).count(),0);
+      await row.getByRole('button',{name:'Guest folio'}).click();
+      await page.waitForFunction(()=>document.querySelector('#folio-summary').textContent.includes('Combined due'));
+      assert.match(await page.textContent('#folio-summary'),/Combined due.*160/);
       assert.deepEqual(errors,[],'Browser must not crash at '+width+'px');
       console.log('PASS: read-only checkout preflight in guest folio, frontdesk '+width+'px');
     }finally{

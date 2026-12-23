@@ -68,7 +68,7 @@ Under **Pay money**, start typing a previous payee or enter a new name. Select a
 
 ### Money checks at reception
 
-- **Receive money** includes guests who owe only for food. **Review balance** shows the room and food split. Use **+ Room payment** for a partial room payment. If another desk changes the balance, review the new figures before confirming again.
+- **Receive money** includes guests who owe only for food. **Guest folio** shows the room and food split. Use **+ Room payment** for a partial room payment. If another desk changes the balance, review the new figures before confirming again.
 - If **Pay money** loses confirmation, retry the same expense in the same tab. After refreshing, reopen **Pay money** to find the saved voucher. Use **Start a separate expense** only for a different payment. If you closed the tab or changed devices, check the cashbook first. The retry reference stays in that tab for the signed-in operator.
 - At midnight in India, untouched money dates move to the new day. Check the date on unfinished entries and historical views. Opening or refreshing the cashbook refreshes Today too. Its filters apply only to register rows.
 
