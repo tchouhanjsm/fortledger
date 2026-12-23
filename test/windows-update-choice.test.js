@@ -11,7 +11,7 @@ test('eligible V7 owner sees in-place update first; installer download is hidden
  assert.equal(result.in_place_ready,true);
  assert.equal(result.show_in_place,true);
  assert.equal(result.show_verified_installer,false);
- assert.match(result.guidance,/No installer download or startup verification/);
+ assert.match(result.guidance,/No installer is needed/);
 });
 test('older supervisor or native-only update still offers verified installer fallback',()=>{
  for(const blocked of [
@@ -25,7 +25,7 @@ test('older supervisor or native-only update still offers verified installer fal
   assert.equal(result.in_place_ready,false);
   assert.equal(result.show_in_place,false);
   assert.equal(result.show_verified_installer,true);
-  assert.match(result.guidance,/one-time V7 bootstrap or a native-component upgrade/);
+  assert.match(result.guidance,/finish staff work and close FortLedger first/);
  }
 });
 test('invalid or absent GitHub installer artifacts never create a download option',()=>{
