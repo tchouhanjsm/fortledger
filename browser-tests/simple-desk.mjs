@@ -39,6 +39,17 @@ try{
   }
   assert.equal(db.prepare('SELECT SUM(amount_paise) AS total FROM expenses').get().total,85000);
   await page.waitForFunction(()=>document.querySelector('#home-cash-change').textContent==='-₹850.00');
+  await page.waitForFunction(()=>document.querySelector('#vendor-names').options.length===1);
+  await page.fill('#expense-form [name=payee]','example <vendor>');
+  await page.click('#vendor-title');
+  await page.waitForSelector('#vendor-entries .voucher-print');
+  assert.match(await page.innerText('#vendor-entries'),/Total paid ₹850.00/);
+  await page.click('#vendor-entries .voucher-print');
+  assert.match(await page.textContent('#payment-voucher'),/PV-\d{4}-0001/);
+  await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
+  await page.fill('#expense-form [name=payee]','');
+  assert.equal(await page.isVisible('#vendor-history'),false);
+  assert.equal(db.prepare('SELECT count(*) n FROM expenses').get().n,1);
   await page.selectOption('#expense-form [name=department]','hotel');
   await page.fill('#expense-amount','100');
   await page.selectOption('#expense-form [name=method]','upi');
@@ -61,6 +72,15 @@ try{
     description:'Heritage CP',rate:'4500',advance:'4500'}))await form.locator('[name='+key+']').fill(value);
   assert.equal(await form.locator('[name=nights]').inputValue(),'2');
   assert.match(await form.innerText(),/Due ₹4,500.00/);
+  await page.click('#proforma-preview summary');
+  const paper=page.locator('#proforma-paper');
+  assert.match(await paper.innerText(),/Heritage CP/);
+  assert.match(await paper.innerText(),/₹428\.57/);
+  await form.locator('[name=rate]').fill('4500.25');
+  assert.match(await paper.innerText(),/₹4,500\.50/);
+  await form.locator('[name=rate]').fill('4500');
+  assert.equal(db.prepare('SELECT count(*) n FROM direct_proforma_drafts').get().n,0);
+  assert.equal(db.prepare('SELECT count(*) n FROM invoices').get().n,0);
   const [pdf]=await Promise.all([page.waitForEvent('download'),form.locator('[type=submit]').click()]);
   assert.match(pdf.suggestedFilename(),/^PF-.*-proforma\.pdf$/);
   assert.equal(await form.isVisible(),true);
@@ -92,6 +112,12 @@ try{
     await page.waitForFunction(id=>document.activeElement.id===id,focus);
     if(id==='receive')assert.equal(await page.inputValue('#booking-work-filter'),'outstanding');
   }
+  await page.goto(home);
+  await page.setViewportSize({width:1280,height:850});
+  await page.click('#desk-invoice');
+  assert.ok(await paper.isVisible());
+  assert.ok((await paper.boundingBox()).x>(await form.locator('[name=checkin]').boundingBox()).x);
+  assert.ok(await page.locator('#invoice-dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   assert.deepEqual(errors,[]);
   console.log('PASS: daily desk shortcuts and repeat voucher printing');
 }finally{

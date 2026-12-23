@@ -1122,6 +1122,55 @@ window.addEventListener('afterprint',()=>{
   document.body.classList.remove('printing-voucher');
   $('#payment-voucher').replaceChildren();
 });
+const payeeField=$('#expense-form').elements.namedItem('payee');
+let vendorRevision=0,namesRevision=0;
+async function refreshVendorNames(){
+  if(!can('finance.read'))return;
+  const revision=++namesRevision;
+  try{
+    const names=await api('/api/finance/vendors');
+    if(revision!==namesRevision)return;
+    $('#vendor-names').replaceChildren(...names.map(name=>new Option(name,name)));
+    updateVendorSelection();
+  }catch{
+    // Manual entry must still work when the suggestion request fails.
+    if(revision===namesRevision)$('#vendor-names').replaceChildren();
+  }
+}
+function updateVendorSelection(){
+  vendorRevision++;
+  const name=payeeField.value.trim().toLowerCase();
+  const history=$('#vendor-history');
+  history.open=false;
+  history.hidden=!name||!Array.from($('#vendor-names').options).some(o=>o.value.toLowerCase()===name);
+  $('#vendor-title').textContent='Payment history · '+payeeField.value.trim();
+  $('#vendor-entries').replaceChildren();
+}
+$('#home-expenses').addEventListener('toggle',()=>{
+  if($('#home-expenses').open)void refreshVendorNames();
+});
+payeeField.addEventListener('input',updateVendorSelection);
+$('#vendor-history').ontoggle=async event=>{
+  const revision=++vendorRevision;
+  if(!event.target.open||!can('finance.read'))return;
+  const rows=$('#vendor-entries');
+  rows.textContent='Loading payments…';
+  try{
+    const payments=await api('/api/finance/vendors?payee='+encodeURIComponent(payeeField.value.trim()));
+    if(revision!==vendorRevision)return;
+    const total=payments.reduce((sum,item)=>sum+item.amount_paise,0);
+    if(!Number.isSafeInteger(total))throw new Error('Payment total exceeds the supported range.');
+    rows.replaceChildren(label('p',payments.length+' recorded · Total paid '+money(total)));
+    for(const entry of payments){
+      const row=label('div',undefined,'expense-entry');
+      const info=label('div',undefined,'expense-entry-details');
+      info.append(label('span',entry.business_date+' · '+entry.method.toUpperCase()),
+        label('small',[entry.department,entry.category,entry.note].filter(Boolean).join(' · ')));
+      row.append(label('strong',money(entry.amount_paise)),info,voucherButton(entry));
+      rows.append(row);
+    }
+  }catch(error){if(revision===vendorRevision)rows.textContent=error.message;}
+};
 let expenseListRequest=0;
 async function renderExpenseList(){
   const request=++expenseListRequest;
@@ -1154,7 +1203,7 @@ $('#expense-form').onsubmit=async event=>{
     const saved=await api('/api/finance/expenses',{method:'POST',body:JSON.stringify({...values,request_id})});
     delete form.dataset.pendingRequestId;
     form.elements.namedItem('amount').value='';
-    form.elements.namedItem('payee').value='';
+    payeeField.value='';updateVendorSelection();void refreshVendorNames();
     form.elements.namedItem('note').value='';
     message.replaceChildren('Expense saved. ',voucherButton(saved));
     await Promise.all([renderCollections(),renderExpenseList(),renderDailyClose()]);
@@ -2499,6 +2548,7 @@ $('#invoice-dialog').addEventListener('cancel',event=>{if(draftBusy)event.preven
 function invoiceMode(direct){
   activeDraft=null;
   $('#draft-status').textContent='';
+  $('#proforma-preview').open=window.matchMedia('(min-width: 1150px)').matches;
   $('#draft-save').hidden=!direct;
   $('#draft-save').textContent='Save draft';
   const form=$('#invoice-form');
@@ -2580,22 +2630,63 @@ function readInvoiceLines(){
     [...row.querySelectorAll('input')].map(x=>[x.name,x.value])
   ));
 }
+// Reuse the form values, with no HTTP calls or persisted invoice on each keystroke.
+function renderProformaPaper(lines,booking,paid,proposed){
+  const fields=$('#invoice-form').elements;
+  const guest=fields.guest_name.value.trim();
+  const checkin=booking?.checkin||fields.checkin.value;
+  const checkout=booking?.checkout||fields.checkout.value;
+  const page=$('#proforma-paper');
+  page.replaceChildren(label('small','PROFORMA  /  PREVIEW'),
+    label('h3',businessSettings?.hotel_name||'Garh Jaisal Haveli'));
+  function pair(name,value,klass=''){
+    const row=label('div',undefined,'paper-row '+klass);
+    row.append(label('span',name),label('strong',value));page.append(row);
+  }
+  pair('Bill to',fields.bill_to.value.trim()||guest||'—');
+  if(fields.bill_to_address.value.trim())page.append(label('p',fields.bill_to_address.value.trim()));
+  pair('Guest',guest||'—');
+  pair('Stay',(checkin||'…')+' → '+(checkout||'…'));
+  page.append(label('small','ACCOMMODATION'));
+  for(const line of lines){
+    const amount=Number(line.rooms)*Number(line.nights)*Math.round(Number(line.rate)*100);
+    pair((line.rooms||'—')+' × '+(line.description.trim()||'Room'),money(amount));
+    page.append(label('p',(line.nights||'—')+' night(s) × '+money(Math.round(Number(line.rate)*100))));
+  }
+  const base=Math.round(proposed*100/105);
+  page.append(label('small','SUMMARY'));
+  pair('Taxable amount',money(base));
+  pair('GST included (5%)',money(proposed-base));
+  pair('Total',money(proposed));
+  pair('Advance',money(paid));
+  pair(paid>proposed?'Excess advance':'Balance due',money(Math.abs(proposed-paid)),'paper-due');
+  page.append(label('p','Preview only. The PDF includes the property terms and configured payment details.'));
+}
 function previewInvoice(){
   const lines=readInvoiceLines();
-  const total=lines.reduce((sum,l)=>sum+(Number(l.rooms)||0)*(Number(l.nights)||0)*(Number(l.rate)||0),0);
+  const total=lines.reduce((sum,l)=>sum+Number(l.rooms)*Number(l.nights)*Math.round(Number(l.rate)*100),0);
   const invoice=$('#invoice-totals');
   const booking=bookings.find(b=>b.id===invoiceBookingId);
   const direct=invoiceBookingId===null;
-  const paid=direct?Math.round(Number($('#invoice-form').elements.advance.value)*100):booking?.paid_paise||0;
+  const advance=$('#invoice-form').elements.advance;
+  const paid=direct?Math.round(Number(advance.value)*100):booking?.paid_paise||0;
   const contracted=booking?.total_paise;
-  const proposed=Math.round(total*100);
+  const proposed=total;
+  const valid=(!direct||(advance.validity.valid&&/^\d+(?:\.\d{1,2})?$/.test(advance.value||'0')))&&
+    Number.isSafeInteger(total)&&total>=0&&total<=1e11&&Number.isSafeInteger(paid)&&paid>=0&&
+    lines.every(l=>/^\d{1,3}$/.test(l.rooms)&&Number(l.rooms)>=1&&Number(l.rooms)<=7&&
+      /^\d{1,3}$/.test(l.nights)&&Number(l.nights)>=1&&Number(l.nights)<=366&&
+      /^\d+(?:\.\d{1,2})?$/.test(l.rate));
+  if(valid&&lines.length)renderProformaPaper(lines,booking,paid,proposed);
+  else $('#proforma-paper').textContent='Enter rooms, nights and a nightly rate to see the preview.';
   const mismatch=Number.isSafeInteger(contracted)&&proposed!==contracted;
   invoice.textContent=lines.length+' line(s) · Total '+money(proposed)+
     ' · Advance '+money(paid)+' · Due '+money(Math.max(0,proposed-paid))+
     (direct?(paid>proposed?' · Advance exceeds total':' · GST included '+money(proposed-Math.round(proposed*100/105))):
       mismatch?' · Must equal booked stay '+money(contracted):' · Matches booking');
+  if(!valid)invoice.textContent='Check the room count, nights, rate and advance.';
   const issue=$('#invoice-form').querySelector('[type=submit]');
-  if(issue)issue.disabled=mismatch||!lines.length;
+  if(issue)issue.disabled=!valid||mismatch||!lines.length;
 }
 function createInvoice(booking){
   const existing=invoices.find(x=>x.booking_id===booking.id);

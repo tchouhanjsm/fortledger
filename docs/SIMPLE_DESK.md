@@ -53,3 +53,15 @@ Open **Invoices → Saved drafts**, choose the guest and date, then select **Ope
 ### Daily cashbook
 
 Record expenses against Hotel, Restaurant or Shared. Check the selected department before saving. Earlier records remain Unassigned. Apply date, method and department together to review a till. Totals in the open cashbook reflect its filters. The Today summary remains hotel-wide for the current India business date. Drawer change excludes the opening float. Net movement includes digital transactions as well as cash.
+
+### Browser access and updates
+
+Keep a single host running on the hotel network. Install the bundled runtime once on that computer, using the Windows account that owns the hotel data. Staff can bookmark the local site or use a home-screen shortcut. Update the host and refresh the browsers. Avoid running independent copies of the database. If the host shuts down, the other devices lose access until it starts again.
+
+The default local address works on the host only. For a second device, first configure staff HTTPS on the host. In owner settings, use **Check staff phone address** and **Copy phone address**. Open the configured address on the hotel network after establishing device trust. Verify the login and the correct property on that device. Keep external backups independent of the host.
+
+### Live preview and vendor payments
+
+The proforma editor shows guest details and the amount due as you type. On a narrow screen, open **Live proforma preview** to review it. The downloaded PDF adds the configured payment details and property terms. Previewing does not save, issue or collect anything.
+
+Under **Pay money**, start typing a previous payee or enter a new name. Select a match and open **Payment history** to see all recorded expense payments for that name across dates and departments. Reprint a voucher from its row. Two vendors with the same name share the same history, so use distinct names for them. The list comes from existing expenses and needs no separate registration.

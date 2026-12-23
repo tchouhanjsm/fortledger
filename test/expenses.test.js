@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {listExpenses,recordExpense} from '../src/expenses.js';
+import {listExpenses,recordExpense,vendorHistory,vendorNames} from '../src/expenses.js';
 import {randomUUID} from 'node:crypto';
 import {openDatabase} from '../src/database.js';
 import {createApp} from '../src/server.js';
@@ -69,6 +69,11 @@ test('expense writes are restricted to manager and owner, never restaurant cashi
       headers:{'Content-Type':'application/json',Cookie:cookie},body:JSON.stringify(body)});
     assert.equal((await post(cashier)).status,403);
     assert.equal((await fetch(base+'/api/finance/expenses?date=2026-12-02',{headers:{Cookie:cashier}})).status,403);
+    for(const path of ['/api/finance/vendors','/api/finance/vendors?payee=Test']){
+      assert.equal((await fetch(base+path)).status,401);
+      assert.equal((await fetch(base+path,{headers:{Cookie:cashier}})).status,403);
+      assert.equal((await fetch(base+path,{headers:{Cookie:manager}})).status,200);
+    }
     assert.equal((await post(manager)).status,201);
     assert.equal((await fetch(base+'/api/finance/expenses?date=2026-12-02',{headers:{Cookie:manager}})).status,200);
   }finally{await new Promise(resolve=>server.close(resolve));db.close();}
@@ -114,4 +119,22 @@ test('existing v13 expenses remain unassigned and replay safely alongside classi
     if(db?.open)db.close();
     fs.rmSync(root,{recursive:true,force:true});
   }
+});
+
+test('vendor lookup groups case variants and lists only matching payments across dates',()=>{
+  const db=openDatabase(':memory:');
+  try{
+    const add=(payee,day)=>recordExpense(db,{business_date:'2026-12-'+day,category:'supplies',
+      amount:100,department:'shared',method:'cash',payee,request_id:randomUUID()},
+      {id:1,username:'owner',role:'owner'});
+    add('A & B','22');add('A & B Foods','21');add('  a & b  ','20');add('','18');
+    assert.deepEqual(vendorNames(db).map(s=>s.toLowerCase()),['a & b','a & b foods']);
+    const rows=vendorHistory(db,'A & B');
+    assert.deepEqual(rows.map(row=>row.business_date),['2026-12-22','2026-12-20']);
+    assert.equal(rows[0].department,'shared');
+    assert.equal(rows[0].amount_paise,10000);
+    assert.deepEqual(vendorHistory(db,'%'),[]);
+    assert.throws(()=>vendorHistory(db,'   '),/payee/);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM expenses').get().n,4);
+  }finally{db.close();}
 });
