@@ -16,13 +16,14 @@ export function ensureFolioSettlementRequestSchema(db){
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`);
 }
-function executeOnce(db,{requestId,kind,bookingId,billId,method,accommodationMethod,reference},write){
+function executeOnce(db,{requestId,kind,bookingId,billId,method,accommodationMethod,reference,review_token},write){
   if(requestId!==undefined&&
     (typeof requestId!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(requestId)))
     throw new Error('Invalid folio settlement request ID');
   const fingerprint=requestId?createHash('sha256').update(JSON.stringify({
     kind,booking_id:bookingId,bill_id:billId??null,method,
-    accommodation_method:accommodationMethod??null,bank_reference:reference??''
+    accommodation_method:accommodationMethod??null,bank_reference:reference??'',
+    ...(review_token===undefined?{}:{review_token})
   })).digest('hex'):null;
   return db.transaction(()=>{
     if(requestId){
@@ -38,7 +39,7 @@ function executeOnce(db,{requestId,kind,bookingId,billId,method,accommodationMet
       (request_id,kind,booking_id,fingerprint,response_json) VALUES(?,?,?,?,?)`)
       .run(requestId,kind,bookingId,fingerprint,JSON.stringify(result));
     return {...result,already_recorded:false};
-  })();
+  }).immediate();
 }
 const METHODS=['cash','upi','card'];
 function validMethod(method){if(!METHODS.includes(method))throw new Error('Choose cash, UPI, or card');return method;}
@@ -69,6 +70,14 @@ function roomBills(db,bookingId){
     FROM restaurant_bills b LEFT JOIN restaurant_settlements s ON s.restaurant_bill_id=b.id
     WHERE b.booking_id=? AND b.payment_method='room' ORDER BY b.id`).all(bookingId);
 }
+// A review token covers exactly the settlement allocation, not simply its sum.
+function settlementReviewToken(folio){
+  return createHash('sha256').update(JSON.stringify({
+    booking_id:folio.booking_id,status:folio.status,invoice_discrepancy:folio.invoice_discrepancy,
+    accommodation_due_paise:folio.accommodation.due_paise,
+    unpaid_food:folio.bills.filter(b=>!b.settlement_id).map(b=>[b.id,b.total_paise])
+  })).digest('hex');
+}
 export function getGuestFolio(db,bookingId){
   const booking=getBooking(db,bookingId);
   const contract=bookingTotals(booking);
@@ -79,9 +88,10 @@ export function getGuestFolio(db,bookingId){
   const adjustments=listAccommodationAdjustments(db,bookingId);
   const bills=roomBills(db,bookingId);
   const restaurant_due_paise=bills.filter(x=>!x.settlement_id).reduce((sum,x)=>sum+x.total_paise,0);
-  return {booking_id:bookingId,guest_name:booking.guest_name,status:booking.status,
+  const folio={booking_id:bookingId,guest_name:booking.guest_name,status:booking.status,
     accommodation,adjustments,bills,invoice_discrepancy,restaurant_due_paise,
     combined_due_paise:accommodation.due_paise+restaurant_due_paise};
+  return {...folio,review_token:settlementReviewToken(folio)};
 }
 export function settleRoomBill(db,bookingId,billId,method,actor=null,{request_id}={}){
   validMethod(method);
@@ -100,7 +110,7 @@ export function settleRoomBill(db,bookingId,billId,method,actor=null,{request_id
   });
 }
 export function settleCombined(db,bookingId,method,actor=null,{
-  accommodation_method=method,bank_reference='',request_id
+  accommodation_method=method,bank_reference='',request_id,review_token
 }={}){
   // Restaurant settlement remains cash/UPI/card. Accommodation can use an
   // independently reconciled bank transfer, with a mandatory human reference.
@@ -113,8 +123,16 @@ export function settleCombined(db,bookingId,method,actor=null,{
   if(accommodation_method==='bank'&&!/^[A-Za-z0-9/_ .-]{5,80}$/.test(reference))
     throw new Error('Bank transfer needs a reference (5–80 characters) for reconciliation');
   return executeOnce(db,{requestId:request_id,kind:'combined',bookingId,method,
-    accommodationMethod:accommodation_method,reference},()=>{
+    accommodationMethod:accommodation_method,reference,review_token},()=>{
     const folio=getGuestFolio(db,bookingId);
+    // Replay lookup precedes this check, so a confirmed old request can still
+    // recover its original response. All new writes require a current review.
+    if(typeof review_token!=='string'||!/^[a-f0-9]{64}$/.test(review_token))
+      throw new Error('Review the current folio before recording a combined settlement');
+    if(review_token!==folio.review_token){
+      const error=new Error('Folio changed since review. No settlement recorded. Refresh and review the payment split again.');
+      error.code='FOLIO_REVIEW_STALE';throw error;
+    }
     if(folio.status==='cancelled')throw new Error('Cancelled booking cannot be settled');
     if(folio.invoice_discrepancy)throw new Error('Proforma and booking totals disagree; manager review required before combined settlement');
     if(folio.combined_due_paise===0)throw new Error('No outstanding amount');

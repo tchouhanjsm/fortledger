@@ -48,7 +48,7 @@ test('historic mismatched immutable proforma remains visible but blocks combined
       proforma_total_paise:800000,booking_total_paise:900000
     });
     assert.equal(before.accommodation.total_paise,900000);
-    assert.throws(()=>settleCombined(db,id,'cash',actor),/Proforma and booking totals disagree/);
+    assert.throws(()=>settleCombined(db,id,'cash',actor,{review_token:before.review_token}),/Proforma and booking totals disagree/);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM payments').get().n,0);
     assert.throws(()=>transitionBooking(db,id,'checked_out',
       {actor,acknowledge_balance:true,businessDate:'2027-03-03'}),/Proforma and booking totals disagree/);

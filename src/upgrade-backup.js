@@ -65,12 +65,13 @@ export async function prepareVerifiedUpgradeBackup(db,{
     });
     if(recovery?.ok!==true||recovery.rooms!==7||
        recovery.owner_credential_recoverable!==true||
+       recovery.owner_credential_matches_local!==true||
        recovery.admin_auth_copied!==true)
       throw new Error('Incomplete isolated recovery rehearsal');
     return {
       state:'prepared',independent_drive:true,encrypted:true,
-      owner_credential_recoverable:true,isolated_restore_verified:true,
-      detail:'A new encrypted hotel-ledger and owner-credential backup passed an isolated restore check on the configured separate drive. Finish staff work and close FortLedger safely before running a verified installer. Replacement-PC recovery and physical drive protection still require separate testing.'
+      owner_credential_recoverable:true,isolated_restore_verified:true,owner_login_verified:false,
+      detail:'A new encrypted hotel-ledger and owner-credential backup passed an isolated restore check on the configured separate drive. Finish staff work and close FortLedger safely before running a verified installer. Actual owner login, replacement-PC recovery and physical drive protection still require separate testing.'
     };
   }catch{
     // Preserve any partially written backup for review. Never modify/delete

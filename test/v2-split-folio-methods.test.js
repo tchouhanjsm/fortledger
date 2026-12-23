@@ -24,7 +24,7 @@ test('accommodation bank and food UPI settle atomically with separated ledger me
       accommodation_method:'bank',bank_reference:''}),/reference/);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM payments').get().n,0);
     const done=settleCombined(db,bookingId,'upi',null,{
-      accommodation_method:'bank',bank_reference:'UTR-ABC-123456'});
+      accommodation_method:'bank',bank_reference:'UTR-ABC-123456',review_token:getGuestFolio(db,bookingId).review_token});
     assert.equal(done.accommodation_method,'bank');
     assert.equal(done.method,'upi');
     assert.equal(done.accommodation_paid_paise,450000);
@@ -36,7 +36,7 @@ test('accommodation bank and food UPI settle atomically with separated ledger me
     assert.deepEqual(db.prepare('SELECT method FROM restaurant_settlements').all().map(x=>x.method),['upi']);
     assert.equal(getGuestFolio(db,bookingId).combined_due_paise,0);
     assert.throws(()=>settleCombined(db,bookingId,'upi',null,{
-      accommodation_method:'bank',bank_reference:'UTR-ABC-123456'}),/No outstanding/);
+      accommodation_method:'bank',bank_reference:'UTR-ABC-123456',review_token:getGuestFolio(db,bookingId).review_token}),/No outstanding/);
   }finally{db.close();}
 });
 test('HTTP combined settlement exposes split-method configuration but not bank restaurant settlement',async()=>{
@@ -51,7 +51,7 @@ test('HTTP combined settlement exposes split-method configuration but not bank r
     };
     const denied=await post({method:'bank',accommodation_method:'bank',bank_reference:'UTR-123456'});
     assert.equal(denied.status,400);
-    const paid=await post({method:'card',accommodation_method:'bank',bank_reference:'UTR-123456'});
+    const paid=await post({method:'card',accommodation_method:'bank',bank_reference:'UTR-123456',review_token:getGuestFolio(db,bookingId).review_token});
     assert.equal(paid.status,201);
     assert.equal(paid.data.accommodation_method,'bank');
     assert.equal(paid.data.method,'card');

@@ -19,6 +19,17 @@ The desktop installer prepares its own local checkpoint for an existing ledger. 
 
 A menu action **Configure encrypted backups (owner)** opens the existing guarded external-drive setup for the owner. This is initial administrative setup, not an everyday staff task.
 
+### If the first owner setup is interrupted
+
+A fresh package prepares the new seven-room database and verified password hash in a separate private staging directory. It publishes both at once only after validation, so an interrupted setup before publication does not create a database without its owner credential in the live data directory. Reopen FortLedger and complete the owner password dialog again only if the authoritative data directory is still absent or empty. An abandoned setup staging directory next to the data directory is not the live ledger; leave it intact for owner/IT review.
+
+If the live directory contains an existing database, password file, SQLite WAL or unknown files, setup refuses to replace it, even if an older interrupted installer produced the incomplete pair. Never delete the directory or create a replacement password. Recover the original complete, verified database and credential pair with owner/IT before resuming. No automatic repair of a historical incomplete pair is attempted.
+### When the desktop app cannot start
+
+Use **FortLedger tray → Copy startup diagnostic**, or choose **Yes** in the startup-error dialog to copy its short support report. It lists the installed build identifier, last startup stage and backup settings state without including private file paths, raw process messages, passwords, backup secrets or guest records. It runs in the bundled launcher while the server is unavailable; Git, npm and the web UI are not required. The report is a diagnostic, not an automatic repair or a recovery certificate. Share it only with the owner/IT. Never reset the hotel data or owner password to resolve a startup problem.
+
+The desktop shortcut, tray open action and startup health probe always use **http://127.0.0.1:3000/** on the host computer, including when staff LAN mode is configured. The separate **Staff phones** URL remains the configured private HTTPS endpoint; phone certificates and firewall restrictions are unchanged. Health checks report only that the authenticated login endpoint responded during startup, not that an original-owner login or backup restore was performed.
+
 ## Where hotel data lives
 
 - **Code and bundled Node runtime:** `%LOCALAPPDATA%\Programs\FortLedger`. These are replaceable program files.

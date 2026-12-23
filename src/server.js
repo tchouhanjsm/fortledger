@@ -53,14 +53,15 @@ import {createStaff,listStaff,updateStaff,updateOwnProfile} from './staff.js';
 import {ROLE_PERMISSIONS} from './access.js';
 import {transitionBooking,assertBookingEditAllowed} from './booking-transitions.js';
 import {dailyCollections,dailyCashbook} from './daily-collections.js';
+import {hotelBusinessDate} from './hotel-clock.js';
 import {restaurantReconciliation} from './restaurant-reconciliation.js';
-import {recordExpense,listExpenses,vendorNames,vendorHistory} from './expenses.js';
+import {recordExpense,listExpenses,vendorNames,vendorHistory,findExpenseRequest} from './expenses.js';
 import {listHousekeeping,markRoomState} from './housekeeping.js';
 import {createDailyClose,getDailyClose,reviewDailyClose,unreviewedDailyCloses} from './daily-close.js';
 import {roomPerformance} from './room-performance.js';
 import {createMaintenanceIssue,resolveMaintenanceIssue,listMaintenance,blockedRoomIds} from './maintenance.js';
 import {saveGuest,listGuests,guestStays,validateGuestLink} from './guests.js';
-import {paymentMethod,recordAudit,auditEvents,recordHotelPayment} from './financial-audit.js';
+import {paymentMethod,recordAudit,auditEvents,recordHotelPayment,findHotelPaymentRequest} from './financial-audit.js';
 import {createBookingSafely} from './booking-create.js';
 import {normalizeOperationalNotes,updateOperationalNotes} from './booking-notes.js';
 import {deleteUnusedBooking,deleteUnusedGuest} from './entry-deletion.js';
@@ -338,10 +339,27 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
   app.get('/api/finance/expenses',(req,res,next)=>{
     try{res.json(listExpenses(db,req.query.date));}catch(error){next(error);}
   });
+  app.get('/api/finance/expenses/request/:requestId',(req,res,next)=>{
+    try{res.json({expense:findExpenseRequest(db,req.params.requestId,req.actor)});}
+    catch(error){next(error);}
+  });
   app.post('/api/finance/expenses',(req,res,next)=>{
     try{
       const saved=recordExpense(db,req.body,req.actor);
       res.status(saved.already_recorded?200:201).json(saved);
+    }catch(error){next(error);}
+  });
+  // One read transaction pins the summary and open register to the same ledger snapshot.
+  app.get('/api/finance/desk',(req,res,next)=>{
+    try{
+      const snapshot=db.transaction(()=>{
+        const today=businessDate?businessDate():hotelBusinessDate();
+        const register_date=req.query.date!==undefined?req.query.date:
+          req.query.register==='today'?today:null;
+        return {report:dailyCollections(db,today),register_date,
+          register:register_date===null?null:dailyCashbook(db,register_date)};
+      })();
+      res.set('Cache-Control','no-store').json(snapshot);
     }catch(error){next(error);}
   });
   app.get('/api/finance/cashbook',(req,res,next)=>{
@@ -377,7 +395,7 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
       if(authRecord)requireFinancialRequestId(req.body);
       const result=settleCombined(db,Number(req.params.id),req.body.method,req.actor,{
         accommodation_method:req.body.accommodation_method??req.body.method,
-        bank_reference:req.body.bank_reference??'',request_id:req.body.request_id
+        bank_reference:req.body.bank_reference??'',request_id:req.body.request_id,review_token:req.body.review_token
       });
       res.status(result.already_recorded?200:201).json(result);
     }catch(error){next(error);}
@@ -728,6 +746,9 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
     JOIN rooms r ON r.id=a.room_id ORDER BY a.room_id`);
   const getBookings = db.prepare(`
     SELECT b.*, ${NET_PAYMENTS_SQL} AS paid_paise,
+      COALESCE((SELECT SUM(rb.total_paise) FROM restaurant_bills rb
+        LEFT JOIN restaurant_settlements rs ON rs.restaurant_bill_id=rb.id
+        WHERE rb.booking_id=b.id AND rb.payment_method='room' AND rs.id IS NULL),0) AS restaurant_due_paise,
       r.name AS assigned_room FROM bookings b LEFT JOIN rooms r ON r.id=b.room_id ORDER BY b.checkin DESC,b.id DESC
   `);
   app.get('/api/bookings', (req,res)=>{
@@ -740,9 +761,10 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
     }
     res.json(items.map(b=>{
       const assigned=allocated.get(b.id)||[];
+      const accommodation=adjustedAccommodation(db,b,bookingTotals(b));
       return {...b,room_ids:assigned.map(x=>x.room_id),
         assigned_room:assigned.length?assigned.map(x=>x.name).join(', '):null,
-        ...adjustedAccommodation(db,b,bookingTotals(b))};
+        ...accommodation,combined_due_paise:accommodation.due_paise+b.restaurant_due_paise};
     }).filter(b=>!q||[b.guest_name,b.company_name,b.category,b.assigned_room||''].some(x=>x.toLowerCase().includes(q))));
   });
 
@@ -819,6 +841,10 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
       res.json({ok:true,id});
     }catch(e){next(e);}
   });
+  app.get('/api/bookings/:id/payments/request/:requestId',(req,res,next)=>{
+    try{res.json({payment:findHotelPaymentRequest(db,Number(req.params.id),req.params.requestId,req.actor)});}
+    catch(error){next(error);}
+  });
   app.get('/api/bookings/:id/payments',(req,res,next)=>{
     try{
       const id=Number(req.params.id);
@@ -860,9 +886,9 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
     try{
       // Legacy unauthenticated in-memory fixtures are not a supported hotel deployment.
       if(authRecord)requireFinancialRequestId(req.body);
-      const receipt=recordHotelPayment(db,Number(req.params.id),req.body,req.actor);
+      const receipt=recordHotelPayment(db,Number(req.params.id),req.body,req.actor,{requireReview:Boolean(authRecord)});
       res.status(receipt.already_recorded?200:201).json({ok:true,...receipt});
-    }catch(error){next(error);}
+    }catch(error){if(error.code==='STALE_PAYMENT_REVIEW')return res.status(409).json({error:error.message});next(error);}
   });
   app.patch('/api/bookings/:id/status',(req,res,next)=>{
     try{
@@ -875,6 +901,7 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
     }catch(error){next(error);}
   });
   app.use((err,req,res,_next)=>{
+    if(err.code==='FOLIO_REVIEW_STALE')return res.status(409).json({error:err.message,code:err.code});
     const isConflict=/availability|capacity|already assigned|Not enough|^Room out of service|^Assigned room is out of service|Existing room assignment conflicts|reservations exceed|Menu price or GST rate changed since review|Menu availability changed since review|Menu changed after the built-in preview|Restaurant table visibility changed since review|Restaurant table setup changed since preview|Dining table is no longer available|Menu item not found or unavailable/i.test(err.message);
     const isDuplicate=/UNIQUE constraint/.test(err.message);
     res.status(isConflict||isDuplicate?409:400).json({error:isDuplicate?'Room name already exists':err.message});

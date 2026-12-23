@@ -33,6 +33,10 @@ test('expenses are immutable, actor-attributed and request retries cannot double
     assert.equal(retry.status,200);
     assert.equal(retry.data.id,first.data.id);
     assert.equal(retry.data.already_recorded,true);
+    const lookup=await json('/api/finance/expenses/request/'+request_id);
+    assert.equal(lookup.data.expense.id,first.data.id);
+    assert.equal((await json('/api/finance/expenses/request/'+randomUUID())).data.expense,null);
+    assert.equal((await json('/api/finance/expenses','POST',{...expense,amount:'350.00'})).status,200);
     assert.equal((await json('/api/finance/expenses?date=2026-12-02')).data.length,1);
     assert.equal((await json('/api/finance/expenses','POST',{...expense,amount:400})).status,400);
     assert.equal((await json('/api/finance/expenses','POST',{...expense,request_id:randomUUID(),amount:-1})).status,400);
@@ -75,6 +79,11 @@ test('expense writes are restricted to manager and owner, never restaurant cashi
       assert.equal((await fetch(base+path,{headers:{Cookie:manager}})).status,200);
     }
     assert.equal((await post(manager)).status,201);
+    const url='/api/finance/expenses/request/'+body.request_id;
+    assert.equal((await fetch(base+url,{headers:{Cookie:cashier}})).status,403);
+    assert.equal((await (await fetch(base+url,{headers:{Cookie:manager}})).json()).expense.request_id,body.request_id);
+    const owner=await login('owner','synthetic-owner-pass-123');
+    assert.equal((await (await fetch(base+url,{headers:{Cookie:owner}})).json()).expense,null);
     assert.equal((await fetch(base+'/api/finance/expenses?date=2026-12-02',{headers:{Cookie:manager}})).status,200);
   }finally{await new Promise(resolve=>server.close(resolve));db.close();}
 });

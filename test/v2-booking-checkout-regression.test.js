@@ -44,13 +44,14 @@ test('booking-to-checkout regression keeps folio, bill replay, room readiness an
     const blocked=await call('/api/bookings/'+id+'/status','PATCH',{status:'checked_out',date_override:true,reason:'Confirmed early departure of guest'});
     assert.equal(blocked.status,400);
     assert.match(blocked.value.error,/Outstanding guest folio balance/);
-    const settled=await call('/api/bookings/'+id+'/folio/settle-combined','POST',{method:'cash'});
+    const review=(await call('/api/bookings/'+id+'/folio')).value;
+    const settled=await call('/api/bookings/'+id+'/folio/settle-combined','POST',{method:'cash',review_token:review.review_token});
     assert.equal(settled.status,201);
     assert.equal(settled.value.restaurant_bills_settled,1);
     assert.equal((await call('/api/bookings/'+id+'/folio')).value.combined_due_paise,0);
-    const duplicate=await call('/api/bookings/'+id+'/folio/settle-combined','POST',{method:'cash'});
-    assert.equal(duplicate.status,400);
-    assert.match(duplicate.value.error,/No outstanding amount/);
+    const duplicate=await call('/api/bookings/'+id+'/folio/settle-combined','POST',{method:'cash',review_token:review.review_token});
+    assert.equal(duplicate.status,409);
+    assert.match(duplicate.value.error,/Folio changed since review/);
     const checkout=await call('/api/bookings/'+id+'/status','PATCH',{status:'checked_out',
       date_override:true,reason:'Confirmed early departure of guest'});
     assert.equal(checkout.status,200);

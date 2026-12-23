@@ -10,7 +10,7 @@ const local={LOCALAPPDATA:profile,
  FORTLEDGER_BACKUP_PASSPHRASE:'synthetic-local-secret-for-unit-tests',
  FORTLEDGER_BACKUP_LOCAL_ONLY:'1'};
 const valid=()=>({restorable:true,owner_auth_present:true,
- owner_credential_recoverable:true,independent_drive:false});
+ owner_credential_recoverable:true,owner_credential_matches_local:true,independent_drive:false});
 const freshness=()=>({state:'recent'});
 test('sealed local checkpoint is useful for a routine code patch, not independent recovery',()=>{
  const policy=routineRecoveryPolicy({env:local,platform:'win32'});
@@ -24,6 +24,8 @@ test('sealed local checkpoint is useful for a routine code patch, not independen
    platform:'win32'}),/configured encrypted backup/);
  assert.throws(()=>verifyRoutineUpdateBackup({env:local,platform:'win32',
    health:()=>({...valid(),owner_credential_recoverable:false}),freshness}),/isolated recovery/);
+ assert.throws(()=>verifyRoutineUpdateBackup({env:local,platform:'win32',
+   health:()=>({...valid(),owner_credential_matches_local:false}),freshness}),/isolated recovery/);
  assert.throws(()=>verifyRoutineUpdateBackup({env:local,platform:'win32',
    health:valid,freshness:()=>({state:'stale'})}),/not recent/);
 });

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {initializeDesktopOwner} from '../src/desktop-first-run.js';
 import {loadPasswordRecord,verifyPassword} from '../src/auth.js';
@@ -35,6 +36,75 @@ test('desktop owner setup creates the original seven-room database and password 
     assert.throws(()=>initializeDesktopOwner('a-password-with-missing-original-hash',
       {databaseFile:dbFile,authFile}),/Refusing/);
     assert.equal(digest(dbFile),oldDb);
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('fresh setup failures before publication leave no half-ledger and can safely retry',()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'fortledger-setup-failure-'));
+  const target=path.join(root,'data'),databaseFile=path.join(target,'fortledger.sqlite'),
+    authFile=path.join(target,'admin-auth.json');
+  const password='synthetic-fresh-owner-password';
+  try{
+    fs.mkdirSync(target); // Windows may already have an empty data directory
+    assert.throws(()=>initializeDesktopOwner(password,{databaseFile,authFile,
+      writePassword(){throw new Error('injected credential-write failure');}}),/injected/);
+    assert.deepEqual(fs.readdirSync(target),[]);
+    assert.throws(()=>initializeDesktopOwner(password,{databaseFile,authFile,
+      publishDirectory(){throw new Error('injected publication failure');}}),/injected/);
+    assert.equal(fs.existsSync(databaseFile),false);
+    assert.equal(fs.existsSync(authFile),false);
+    const entry=new URL('../src/desktop-first-run.js',import.meta.url).href;
+    // Terminate the actual subprocess after all staged files have been written
+    // and verified, without allowing JavaScript finally blocks to run.
+    const child=spawnSync(process.execPath,['--input-type=module','-e',
+      `import {initializeDesktopOwner} from ${JSON.stringify(entry)};
+      initializeDesktopOwner('synthetic-interrupted-password',{
+        databaseFile:${JSON.stringify(databaseFile)},authFile:${JSON.stringify(authFile)},
+        publishDirectory(){process.exit(73);}
+      });`],{encoding:'utf8'});
+    assert.equal(child.status,73,child.stderr);
+    assert.equal(fs.existsSync(databaseFile),false);
+    assert.equal(fs.existsSync(authFile),false);
+    const abandoned=fs.readdirSync(root).find(x=>x.startsWith('.fortledger-first-run-'));
+    assert.ok(abandoned);
+    const interrupted=path.join(root,abandoned,'admin-auth.json');
+    const before=fs.readFileSync(interrupted);
+    const result=initializeDesktopOwner(password,{databaseFile,authFile});
+    assert.equal(result.created,true);
+    assert.equal(verifyPassword(password,loadPasswordRecord(authFile)),true);
+    assert.deepEqual(fs.readFileSync(interrupted),before);
+    assert.equal(verifyPassword('synthetic-interrupted-password',loadPasswordRecord(authFile)),false);
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('concurrent live data appearing before publication is preserved',()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'fortledger-setup-race-'));
+  const target=path.join(root,'data'),databaseFile=path.join(target,'fortledger.sqlite'),
+    authFile=path.join(target,'admin-auth.json');
+  try{
+    assert.throws(()=>initializeDesktopOwner('synthetic-fresh-owner-password',{databaseFile,authFile,
+      publishDirectory(stage,destination){
+        fs.mkdirSync(destination);
+        fs.writeFileSync(databaseFile,'existing hotel data');
+        fs.renameSync(stage,destination);
+      }}));
+    assert.equal(fs.readFileSync(databaseFile,'utf8'),'existing hotel data');
+    assert.equal(fs.existsSync(authFile),false);
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('owner first-run never touches a credential-only, WAL-only or unknown live directory',()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'fortledger-setup-unknown-'));
+  const target=path.join(root,'data'),databaseFile=path.join(target,'fortledger.sqlite'),
+    authFile=path.join(target,'admin-auth.json');
+  try{
+    fs.mkdirSync(target);
+    for(const name of ['admin-auth.json','fortledger.sqlite-wal','unrecognized-record']){
+      const file=path.join(target,name),original=Buffer.from('preserve '+name);
+      fs.writeFileSync(file,original);
+      assert.throws(()=>initializeDesktopOwner('synthetic-fresh-owner-password',{databaseFile,authFile}),/Refusing/);
+      assert.deepEqual(fs.readFileSync(file),original);
+      assert.equal(fs.existsSync(databaseFile),false);
+      fs.unlinkSync(file);
+    }
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 test('installer-managed owner update screen is explicit, read-only and does not call Git',async()=>{
@@ -112,4 +182,27 @@ test('any existing ledger requires checkpoint even when old program files were u
   assert.match(guard,/Existing local backup key cannot be unlocked/);
   assert.doesNotMatch(guard,/if \(\$dbExists -and \(Test-Path/);
   assert.doesNotMatch(guard,/Import-FortLedgerBackupSettings|Join-Path \$InstallDirectory 'node.exe'/);
+});
+
+test('launcher exposes a safe read-only startup diagnostic without depending on a running server',()=>{
+  const launcher=file('scripts/windows-desktop-launcher.cs');
+  assert.match(launcher,/menu\.Items\.Add\("Copy startup diagnostic"/);
+  assert.match(launcher,/ShowStartupProblem\("FortLedger startup blocked"\)/);
+  assert.match(launcher,/ShowStartupProblem\("FortLedger server did not start"\)/);
+  assert.match(launcher,/ShowStartupProblem\("FortLedger restart blocked"\)/);
+  assert.match(launcher,/Clipboard\.SetText\(StartupDiagnostic\(\)\)/);
+  assert.match(launcher,/case "LIVE_PAIR_CHECK":/);
+  assert.match(launcher,/case "PORT_BUSY":/);
+  assert.match(launcher,/case "LAN_CONFIG":/);
+  assert.match(launcher,/case "SERVER_EXITED":/);
+  assert.match(launcher,/case "LOCAL_HEALTH_TIMEOUT":/);
+  assert.match(launcher,/backupSettingsStatus="UNAVAILABLE"/);
+  const diagnostic=launcher.slice(launcher.indexOf('private string StartupDiagnostic()'),
+    launcher.indexOf('private void Launch()'));
+  assert.doesNotMatch(diagnostic,/ex\.Message|StandardError|StandardOutput|passphrase_dpapi|File\.ReadAllText|Process\.Start|\.Kill\(/);
+  assert.match(diagnostic,/not a recovery check/);
+  assert.match(diagnostic,/Do not erase hotel data or reset passwords/);
+  const guide=file('docs/WINDOWS_DESKTOP_INSTALLER.md');
+  assert.match(guide,/Copy startup diagnostic/);
+  assert.match(guide,/phone certificates and firewall restrictions are unchanged/);
 });

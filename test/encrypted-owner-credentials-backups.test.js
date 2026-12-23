@@ -8,9 +8,10 @@ import {fileURLToPath} from 'node:url';
 import {openDatabase} from '../src/database.js';
 import {savePasswordRecord,verifyPassword,loadPasswordRecord} from '../src/auth.js';
 import {createEncryptedBackup,credentialCompanionPath,verifyEncryptedCredentialCompanion,
-  decryptEncryptedCredentialCompanion,scheduleEncryptedBackups} from '../src/encrypted-backups.js';
+  decryptEncryptedCredentialCompanion,scheduleEncryptedBackups,decryptBackupFile} from '../src/encrypted-backups.js';
 import {rehearseEncryptedRecovery} from '../src/encrypted-recovery-drill.js';
 import {verifyLocalBackupHealth} from '../src/backup-health.js';
+import {createApp} from '../src/server.js';
 
 const secret='synthetic-encrypted-owner-companion-backup-passphrase';
 const fixture=async function(callback){
@@ -48,6 +49,8 @@ test('new AES-GCM credential companion is independently encrypted, decryptable a
     live,auth});
   assert.equal(health.restorable,true);
   assert.equal(health.owner_credential_recoverable,true);
+  assert.equal(health.owner_credential_matches_local,true);
+  assert.equal(health.owner_login_verified,false);
   assert.equal(health.state,'attention','Same physical disk is not independent protection');
 }));
 test('old standalone encrypted SQLite backups remain readable but are flagged incomplete for owner recovery',()=>fixture(async({root,live,auth,backups,db})=>{
@@ -55,10 +58,19 @@ test('old standalone encrypted SQLite backups remain readable but are flagged in
   assert.equal(encrypted.owner_credentials_encrypted,false);
   assert.deepEqual(verifyEncryptedCredentialCompanion(encrypted.file,secret),
     {present:false,verified:false});
-  const drill=rehearseEncryptedRecovery({backup:encrypted.file,passphrase:secret,auth,live});
-  assert.equal(drill.ok,true);
+  assert.throws(()=>rehearseEncryptedRecovery({backup:encrypted.file,passphrase:secret,auth,live}),/owner credential companion is missing/);
+  const drill=rehearseEncryptedRecovery({backup:encrypted.file,passphrase:secret,auth,live,requireOwnerCompanion:false});
+  assert.equal(drill.ok,false);
+  assert.equal(drill.sqlite_restored,true);
   assert.equal(drill.owner_credential_recoverable,false);
   assert.equal(decryptEncryptedCredentialCompanion(encrypted.file,path.join(root,'old-owner-auth'),secret),false);
+  const script=fileURLToPath(new URL('../src/encrypted-recovery-drill.js',import.meta.url));
+  const cli=spawnSync(process.execPath,[script,encrypted.file],{encoding:'utf8',
+    env:{...process.env,FORTLEDGER_DB:live,FORTLEDGER_AUTH_FILE:auth,FORTLEDGER_BACKUP_PASSPHRASE:secret}});
+  assert.equal(cli.status,1,cli.stderr);
+  assert.match(cli.stderr,/owner credential companion is missing/);
+  assert.doesNotMatch(cli.stdout,/PASS/);
+
 }));
 test('replacement-device rehearsal verifies the encrypted pair without an initialized local installation',()=>fixture(async({root,auth,backups,db})=>{
   const encrypted=await createEncryptedBackup(db,backups,secret,{authFile:auth});
@@ -72,6 +84,7 @@ test('replacement-device rehearsal verifies the encrypted pair without an initia
   assert.equal(successful.status,0,successful.stderr);
   assert.match(successful.stdout,/Rooms: 7/);
   assert.match(successful.stdout,/Original owner credential separately encrypted in this backup: yes/);
+  assert.match(successful.stdout,/Actual original owner login: NOT VERIFIED/);
   assert.equal(fs.existsSync(replacementData),false);
   fs.rmSync(credentialCompanionPath(encrypted.file));
   const incomplete=run();
@@ -80,6 +93,46 @@ test('replacement-device rehearsal verifies the encrypted pair without an initia
   assert.doesNotMatch(incomplete.stdout,/PASS/);
   assert.equal(fs.existsSync(replacementData),false);
 }));
+test('same-host rehearsal refuses a valid but different owner companion and malformed local auth',()=>fixture(async({root,live,auth,backups,db})=>{
+  const encrypted=await createEncryptedBackup(db,backups,secret,{authFile:auth});
+  const original=fs.readFileSync(auth);
+  fs.writeFileSync(auth,'not a record');
+  assert.throws(()=>rehearseEncryptedRecovery({backup:encrypted.file,passphrase:secret,auth,live}),/authentication record is missing or invalid/);
+  const different=path.join(root,'different-auth.json');
+  savePasswordRecord(different,'different-synthetic-owner-password');
+  fs.writeFileSync(auth,fs.readFileSync(different));
+  assert.throws(()=>rehearseEncryptedRecovery({backup:encrypted.file,passphrase:secret,auth,live}),/does not match the current owner/);
+  const mismatched=verifyLocalBackupHealth({env:{FORTLEDGER_BACKUP_DIR:backups,FORTLEDGER_BACKUP_PASSPHRASE:secret},live,auth});
+  assert.equal(mismatched.state,'attention');
+  assert.equal(mismatched.owner_credential_recoverable,true);
+  assert.equal(mismatched.owner_credential_matches_local,false);
+  assert.equal(mismatched.owner_login_verified,false);
+  fs.writeFileSync(auth,original);
+  const successful=rehearseEncryptedRecovery({backup:encrypted.file,passphrase:secret,auth,live});
+  assert.equal(successful.owner_credential_matches_local,true);
+  assert.equal(successful.owner_login_verified,false);
+  assert.deepEqual(fs.readFileSync(auth),original);
+}));
+
+test('actual isolated encrypted-pair restore accepts known synthetic owner login and refuses wrong password',()=>fixture(async({root,auth,backups,db})=>{
+  const encrypted=await createEncryptedBackup(db,backups,secret,{authFile:auth});
+  const restoreDir=path.join(root,'isolated');fs.mkdirSync(restoreDir);
+  const restoredDb=path.join(restoreDir,'fortledger.sqlite'),restoredAuth=path.join(restoreDir,'admin-auth.json');
+  decryptBackupFile(encrypted.file,restoredDb,secret);
+  assert.equal(decryptEncryptedCredentialCompanion(encrypted.file,restoredAuth,secret),true);
+  const isolatedDb=openDatabase(restoredDb);
+  const app=createApp(isolatedDb,{authRecord:loadPasswordRecord(restoredAuth)});
+  const server=app.listen(0,'127.0.0.1');
+  try{
+    await new Promise(resolve=>server.once('listening',resolve));
+    const url='http://127.0.0.1:'+server.address().port+'/api/auth/login';
+    const login=password=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'owner',password})});
+    assert.equal((await login('incorrect-synthetic-owner-password')).status,401);
+    assert.equal((await login('synthetic-original-owner-password-123')).status,200);
+    assert.equal(isolatedDb.prepare('SELECT count(*) n FROM rooms').get().n,7);
+  }finally{await new Promise(resolve=>server.close(resolve));isolatedDb.close();}
+}));
+
 test('retention removes encrypted SQLite and corresponding owner companions together',()=>fixture(async({auth,backups,db})=>{
   for(const day of ['2026-11-20','2026-11-21','2026-11-22']){
     await createEncryptedBackup(db,backups,secret,{retain:2,authFile:auth,

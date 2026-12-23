@@ -202,6 +202,7 @@ main:has(#dashboard:not([hidden])) header #connection-status{margin:0}
 #home-collections strong{color:white;font-family:inherit;font-weight:600;font-size:clamp(20px,1.8vw,29px);letter-spacing:-.5px;margin:6px 0;overflow-wrap:anywhere}
 #home-collections #home-cash-change{color:#a4e6cb}
 #home-collections small{font-size:11px;color:#c8d2df}
+#home-collections .desk-finance-date{grid-column:1/-1;color:#e3eaf1;font-size:12px;margin:8px 20px 0}
 #home-collections #desk-warning{color:white;grid-column:1/-1;padding:8px 18px}
 #dashboard details.panel{padding:16px 20px;margin-bottom:12px}
 #dashboard details.panel>summary{font-size:15px}

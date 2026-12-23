@@ -56,7 +56,7 @@ export function recordExpense(db,input,actor){
   return db.transaction(()=>{
     const existing=db.prepare('SELECT * FROM expenses WHERE request_id=?').get(request_id);
     if(existing){
-      if(existing.business_date!==business_date||existing.category!==category||
+      if((existing.actor_id===null?existing.actor_username!==actor.username:existing.actor_id!==actor.id)||existing.business_date!==business_date||existing.category!==category||
         existing.amount_paise!==amount_paise||existing.method!==method||
         existing.payee!==payee||existing.note!==note||existing.department!==department)
         throw new Error('Expense request ID already used with different details');
@@ -87,4 +87,11 @@ export function vendorHistory(db,payee){
   return db.prepare(`SELECT id,business_date,category,department,amount_paise,method,payee,
     note,actor_username FROM expenses WHERE payee=? COLLATE NOCASE
     ORDER BY business_date DESC,id DESC`).all(payee.trim());
+}
+
+// A request identity is private to the operator who submitted it.
+export function findExpenseRequest(db,requestId,actor){
+  if(typeof requestId!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(requestId)||!actor)
+    throw new Error('Invalid expense request ID');
+  return db.prepare('SELECT * FROM expenses WHERE request_id=? AND (actor_id=? OR (actor_id IS NULL AND actor_username=?))').get(requestId,actor.id,actor.username)||null;
 }

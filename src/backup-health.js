@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {authPath,databasePath} from './data-paths.js';
+import {loadPasswordRecord} from './auth.js';
 import {backupFreshness} from './backup-freshness.js';
 import {verifyEncryptedBackupFile,verifyEncryptedCredentialCompanion} from './encrypted-backups.js';
 
@@ -17,7 +18,8 @@ export function verifyLocalBackupHealth({
   const basic=backupFreshness({env,now});
   const result={state:basic.state,configured:!['unconfigured','invalid'].includes(basic.state),
     recent:basic.state==='recent',restorable:false,owner_auth_present:false,
-    independent_drive:false,owner_credential_recoverable:false,detail:basic.detail};
+    independent_drive:false,owner_credential_recoverable:false,owner_credential_matches_local:false,
+    owner_login_verified:false,detail:basic.detail};
   if(basic.state!=='recent')return result;
   try{
     const root=fs.realpathSync(env.FORTLEDGER_BACKUP_DIR);
@@ -28,6 +30,8 @@ export function verifyLocalBackupHealth({
       disk!==dbDisk;
     result.independent_drive=different;
     result.owner_auth_present=fs.existsSync(auth);
+    let currentOwner=null;
+    try{currentOwner=loadPasswordRecord(auth);}catch{/* Invalid local owner file never passes the recovery gate. */}
     const options=fs.readdirSync(root,{withFileTypes:true})
       .filter(x=>x.isFile()&&MATCH.test(x.name))
       .map(x=>{const file=path.join(root,x.name);return {file,mtime:fs.statSync(file).mtimeMs};})
@@ -36,20 +40,24 @@ export function verifyLocalBackupHealth({
     const validated=restore(options[0].file,env.FORTLEDGER_BACKUP_PASSPHRASE);
     if(validated?.rooms!==7)throw new Error('Room inventory mismatch');
     const ownerArtifact=verifyEncryptedCredentialCompanion(
-      options[0].file,env.FORTLEDGER_BACKUP_PASSPHRASE);
+      options[0].file,env.FORTLEDGER_BACKUP_PASSPHRASE,{expectedOwner:currentOwner});
     result.restorable=true;
     result.owner_credential_recoverable=ownerArtifact.verified;
+    result.owner_credential_matches_local=ownerArtifact.matches_local===true;
     result.state=result.independent_drive&&result.owner_auth_present&&
-      result.owner_credential_recoverable?'verified':'attention';
+      result.owner_credential_matches_local?'verified':'attention';
     result.detail=result.state==='verified'?
-      'Latest encrypted SQLite backup decrypted, passed integrity checks and contains seven rooms. Full replacement-device recovery still needs separate testing.':
-      result.owner_auth_present&&result.owner_credential_recoverable?
-      'Local encrypted ledger and owner credentials passed recovery checks. Independent disaster recovery remains pending; a compatible routine update can use local protection.':
+      'Latest encrypted SQLite and matching original owner credential decrypted and validated. Actual owner login and replacement-device recovery remain untested.':
+      result.owner_credential_matches_local?
+      'Local encrypted ledger and matching owner credential passed artifact recovery checks. Actual owner login and independent disaster recovery remain pending; a compatible routine update can use local protection.':
+      ownerArtifact.verified?
+      'Backup SQLite and a valid encrypted owner credential recovered, but the credential could not be matched to the current owner. Preserve the original login and verify a matching backup before updating.':
       'Backup SQLite passed integrity checks, but a recoverable original owner credential is missing. Preserve the original login and check backup protection.';
   }catch{
     result.state='failed';
     result.restorable=false;
     result.owner_credential_recoverable=false;
+    result.owner_credential_matches_local=false;
     result.detail='Latest encrypted backup could not be independently decrypted and validated. Do not install updates until a verified backup exists.';
   }
   return result;

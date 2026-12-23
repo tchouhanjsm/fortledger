@@ -49,7 +49,7 @@ test('audited charges and credits reconcile booking list, folio and settled paym
     assert.equal(folio.adjustments.length,2);
     assert.equal(db.prepare('SELECT snapshot FROM invoices WHERE id=?').get(invoice.id).snapshot,original);
     assert.equal(db.prepare('SELECT nightly_rate_paise FROM bookings WHERE id=?').get(id).nightly_rate_paise,450000);
-    const settled=settleCombined(db,id,'upi',owner,{request_id:randomUUID()});
+    const settled=settleCombined(db,id,'upi',owner,{request_id:randomUUID(),review_token:getGuestFolio(db,id).review_token});
     assert.equal(settled.accommodation_paid_paise,500000);
     assert.equal(getGuestFolio(db,id).combined_due_paise,0);
     assert.equal(db.prepare('SELECT SUM(amount_paise) n FROM payments WHERE booking_id=?').get(id).n,500000);

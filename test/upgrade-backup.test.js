@@ -75,6 +75,11 @@ test('failed isolated recovery never reports upgrade prepared or discards an unc
     env,authFile:auth,liveFile:live,independent:()=>true,
     rehearse:()=>({ok:true,rooms:7,owner_credential_recoverable:false})
   }),/could not be created and completely verified/);
+  await assert.rejects(prepareVerifiedUpgradeBackup(db,{
+    env,authFile:auth,liveFile:live,independent:()=>true,
+    rehearse:()=>({ok:true,rooms:7,owner_credential_recoverable:true,
+      owner_credential_matches_local:false,admin_auth_copied:true})
+  }),/could not be created and completely verified/);
   assert.equal(fs.readdirSync(backup).some(x=>x.endsWith('.flbk')),true,
     'Do not silently delete questionable backup files; preserve them for review');
 }));

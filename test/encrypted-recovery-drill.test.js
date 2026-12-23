@@ -6,6 +6,7 @@ import path from 'node:path';
 import {openDatabase} from '../src/database.js';
 import {createEncryptedBackup} from '../src/encrypted-backups.js';
 import {rehearseEncryptedRecovery} from '../src/encrypted-recovery-drill.js';
+import {savePasswordRecord} from '../src/auth.js';
 
 const passphrase='synthetic-strong-backup-passphrase-2026';
 test('rehearsal restores real encrypted artifact with existing finance without changing live DB',async()=>{
@@ -19,15 +20,17 @@ test('rehearsal restores real encrypted artifact with existing finance without c
       (guest_name,checkin,checkout,rooms_count,category,nightly_rate_paise)
       VALUES('SECRET SYNTHETIC GUEST','2027-02-01','2027-02-02',1,'Unassigned',450000)`).run().lastInsertRowid);
     db.prepare("INSERT INTO payments(booking_id,amount_paise,method) VALUES(?,150000,'cash')").run(booking);
-    fs.writeFileSync(auth,'{"synthetic":"test-only"}',{mode:0o600});
-    const encrypted=await createEncryptedBackup(db,backups,passphrase);
+    savePasswordRecord(auth,'synthetic-original-owner-password-123');
+    const encrypted=await createEncryptedBackup(db,backups,passphrase,{authFile:auth});
     const result=rehearseEncryptedRecovery({backup:encrypted.file,passphrase,auth,live});
     assert.equal(result.ok,true);
     assert.equal(result.rooms,7);
     assert.equal(result.bookings,1);
     assert.equal(result.admin_auth_copied,true);
+    assert.equal(result.owner_credential_matches_local,true);
+    assert.equal(result.owner_login_verified,false);
     assert.ok(result.schema_tables>10);
-    assert.match(result.disclaimer,/not|no physical/i);
+    assert.match(result.disclaimer,/no actual owner login/i);
     assert.doesNotMatch(JSON.stringify(result),/SECRET SYNTHETIC GUEST|synthetic-strong/);
     assert.equal(db.prepare('SELECT SUM(amount_paise) AS n FROM payments').get().n,150000);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM bookings').get().n,1);

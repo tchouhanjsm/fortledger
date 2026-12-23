@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -48,6 +48,19 @@ try{
   const res=await fetch('http://127.0.0.1:3000/api/auth/status');
   const status=await res.json();
   assert.equal(status.enabled,true,'Bundled server must enforce owner login');
+  // Check the actual compiled native tray methods, not only a JS proxy.
+  // No GUI invocation, profile changes or certificate bypass.
+  const nativeProbe=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',[
+    "$ErrorActionPreference='Stop'",
+    '$assembly=[Reflection.Assembly]::LoadFile($env:FORTLEDGER_SMOKE_LAUNCHER)',
+    "$flags=[Reflection.BindingFlags]'Static,NonPublic'",
+    "$program=$assembly.GetType('FortLedgerDesktop.Program',$true)",
+    "$desktop=$assembly.GetType('FortLedgerDesktop.DesktopContext',$true)",
+    "if($program.GetMethod('AppUrl',$flags).Invoke($null,$null) -ne 'http://127.0.0.1:3000/'){throw 'Desktop host must use loopback'}",
+    "if(-not $desktop.GetMethod('Healthy',$flags).Invoke($null,$null)){throw 'Native host readiness does not recognize its authenticated server'}"
+  ].join(';')],{encoding:'utf8',timeout:15000,env:{...process.env,
+    FORTLEDGER_SMOKE_LAUNCHER:path.resolve(stage,'FortLedger.exe')}});
+  assert.equal(nativeProbe.status,0,'Compiled native loopback probe failed: '+nativeProbe.stderr);
   const closed=new Promise(resolve=>server.once('exit',(code,signal)=>resolve({code,signal})));
   server.stdin.write('FORTLEDGER_DESKTOP_QUIT\n');
   const resultExit=await Promise.race([

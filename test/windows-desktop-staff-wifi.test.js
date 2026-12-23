@@ -78,3 +78,22 @@ test('one existing Ethernet-and-Wi-Fi hotel LAN remains HTTPS and firewall restr
   assert.match(gate,/denied outside-LAN access/);
   assert.doesNotMatch(script,/RemoteAddress Any|0\.0\.0\.0:3000/);
 });
+
+test('desktop shortcut and readiness use strict host loopback, not staff LAN certificate',()=>{
+  const read=p=>fs.readFileSync(new URL('../'+p,import.meta.url),'utf8');
+  const launcher=read('scripts/windows-desktop-launcher.cs');
+  const appUrl=launcher.slice(launcher.indexOf('internal static string AppUrl()'),launcher.indexOf('internal static void OpenApp()'));
+  assert.match(appUrl,/return "http:\/\/127\.0\.0\.1:3000\/";/);
+  assert.doesNotMatch(appUrl,/File\.|lan-settings|https:/i);
+  assert.match(launcher,/Process\.Start\(AppUrl\(\)\)/);
+  const health=launcher.slice(launcher.indexOf('private static bool Healthy()'),launcher.indexOf('private void CheckStarted'));
+  assert.match(health,/Program\.AppUrl\(\)\+"api\/auth\/status"/);
+  assert.match(health,/req\.AllowAutoRedirect=false/);
+  assert.match(health,/req\.Proxy=null/);
+  assert.match(health,/record\["enabled"\] is bool/);
+  assert.doesNotMatch(launcher,/ServerCertificateValidationCallback|DangerousAcceptAnyServerCertificateValidator/);
+  const smoke=read('scripts/windows-desktop-package-smoke.mjs');
+  assert.match(smoke,/GetMethod\('AppUrl',\$flags\)\.Invoke/);
+  assert.match(smoke,/GetMethod\('Healthy',\$flags\)\.Invoke/);
+  assert.match(smoke,/Compiled native loopback probe failed/);
+});
