@@ -26,8 +26,8 @@ Trial case: issue a ₹9,000 proforma, take ₹4,500 by UPI, add ₹1,500 in foo
 | --- | --- | --- |
 | Daily desk | Reach outstanding stays, expenses, proformas and the permitted restaurant screen directly. Print a saved payment voucher without another expense. | First implementation |
 | Local browser access | One Windows host opens at sign-in by choice. A missing external drive should not trigger a folder wizard for routine work. | Requires Windows trial |
-| Cashbook | One dated list of payments, refunds and expenses with hotel and restaurant filters. Separate cash, bank, UPI and card. Track internal transfers separately. | Date and method filters implemented. Department filters and transfers remain planned. |
-| Invoice editor | Start without a reservation, duplicate drafts, enter nights and inclusive rates, apply advances, combine or separate food, retain terms and export a compact PDF. | Direct PDF, date-based nights, editable lines and stated advance implemented. Saved drafts and food lines remain planned. |
+| Cashbook | One dated list of payments, refunds and expenses with hotel and restaurant filters. Separate cash, bank, UPI and card. Track internal transfers separately. | Date, method and department filters implemented. Internal transfers remain planned. |
+| Invoice editor | Start without a reservation, duplicate drafts, enter nights and inclusive rates, apply advances, combine or separate food, retain terms and export a compact PDF. | Direct PDF, date-based nights, editable lines and stated advance implemented. Save, reopen and duplicate implemented. Food lines remain planned. |
 | Final documents | Accountant verifies numbering, tax treatment, originals and correction process. Prove the trial case including retry and refund. | Issuance remains disabled |
 | Closing | Count cash against opening plus cash receipts less cash refunds and payouts. Explain differences and export the register. | Existing close to simplify |
 
@@ -41,6 +41,15 @@ Before release, test clean setup, upgrade with existing records and disconnected
 
 ## Direct proformas • 23 December 2026
 
-From Today choose **Create proforma** or use **Proforma without booking** under Invoices. Enter the dates and guest name. Change line nights for a shorter stay within the group. Leave Bill to blank to use the guest name. Each download has its own PF reference and stays editable in the open dialog. Closing discards the form. Keep the downloaded PDF for your records.
+From Today choose **Create proforma** or use **Proforma without booking** under Invoices. Enter the dates and guest name. Change line nights for a shorter stay within the group. Leave Bill to blank to use the guest name. Each download has its own PF reference and stays editable in the open dialog. Closing discards unsaved changes. Use **Save draft** to keep an editable local copy. Keep the downloaded PDF for your records.
 
 A stated advance only changes the amount shown on this request. Record actual money once against the relevant booking. For a saved reservation document use the booking selector. The GH sequence and room calendar remain separate from direct requests.
+
+
+### Resume work
+
+Open **Invoices → Saved drafts**, choose the guest and date, then select **Open draft** to edit or **Duplicate** to create a separate copy. Duplication clears the advance. Update dates, prices and billing details before saving. If another staff member saved changes first, reopen the current version or save a new copy. Keep the issued PDF separately because the draft can change.
+
+### Daily cashbook
+
+Record expenses against Hotel, Restaurant or Shared. Check the selected department before saving. Earlier records remain Unassigned. Apply date, method and department together to review a till. Totals in the open cashbook reflect its filters. The Today summary remains hotel-wide for the current India business date. Drawer change excludes the opening float. Net movement includes digital transactions as well as cash.

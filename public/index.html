@@ -7,31 +7,45 @@
 <aside class="sidebar">
   <div class="brand"><span class="brandmark">F</span><div><strong>FortLedger</strong><small>GARH JAISAL · OPERATIONS</small></div><button id="sidebar-toggle" type="button" class="sidebar-toggle" aria-controls="primary-navigation" aria-expanded="true" aria-label="Minimise sidebar" title="Minimise sidebar"><span aria-hidden="true">‹</span></button></div>
   <nav id="primary-navigation" aria-label="Primary"><a href="#dashboard"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="/shizuka-icons.svg#layout-dashboard"></use></svg><span class="nav-label">Dashboard</span></a><a href="#bookings"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="/shizuka-icons.svg#calendar-days"></use></svg><span class="nav-label">Booking Calendar</span></a><a href="#rooms"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="/shizuka-icons.svg#bed-double"></use></svg><span class="nav-label">Room Inventory</span></a><a href="#restaurant"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="/shizuka-icons.svg#utensils"></use></svg><span class="nav-label">Restaurant</span></a><a href="#guests"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="/shizuka-icons.svg#users"></use></svg><span class="nav-label">Guests</span></a><a href="#invoices"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="/shizuka-icons.svg#receipt-text"></use></svg><span class="nav-label">Invoices</span></a><a href="#business-settings"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="/shizuka-icons.svg#settings-2"></use></svg><span class="nav-label">Hotel Settings</span></a><a href="#profile"><svg class="nav-icon" aria-hidden="true" focusable="false"><use href="/shizuka-icons.svg#circle-user-round"></use></svg><span class="nav-label">My Profile</span></a></nav>
-  <div class="sidebar-bottom"><span class="status-dot"></span> Local-first workspace <small>Local alpha · Modules in development</small></div>
+  <div class="sidebar-bottom"><span class="status-dot"></span> Local workspace <small>FortLedger · Alpha</small></div>
 </aside>
 <main id="workspace-main" tabindex="-1">
   <header><div><div class="eyebrow">GARH JAISAL / FORTLEDGER</div><h1 id="workspace-title">Bookings <em>&</em> guest stays</h1><p id="workspace-subtitle">Calendar, arrivals, advances and balances.</p><p id="connection-status" role="status" aria-live="polite" data-state="checking">Checking local server…</p><p id="refresh-message" role="status" aria-live="polite" class="muted"></p></div><div class="header-actions"><button id="owner-update-notice" type="button" class="secondary" hidden aria-label="New FortLedger update available; open Application updates">New update</button><button id="refresh-workspace" type="button" class="secondary">Refresh</button><button id="logout" class="secondary">Log out</button><button id="new-booking" class="primary">+ New booking</button></div></header>
   <section id="dashboard" class="home-dashboard">
   <div class="dashboard-welcome">
-    <div><span class="eyebrow">YOUR WORKSPACE</span><h2 id="home-welcome">Welcome to FortLedger</h2>
+    <svg viewBox="0 0 420 116" class="desk-fort" aria-hidden="true" focusable="false">
+      <circle fill="#edbd76" cx="268" cy="62" r="42"/>
+      <path fill="#c79860" d="M0 116L96 86H115V73H145V63H176V57H194V38H199Q210 16 221 38H226V58H235V44H251V54H263V39H269Q280 17 291 39H297V60H313V69H347V91L420 116"/>
+      <path fill="#94683e" d="M38 116L117 93V74H133V81H156V69H168V78H183V69H196V78H216V69H229V78H245V69H258V78H277V69H290V78H311V69H322V81H348V95L420 116"/>
+      <path fill="#64472e" d="M34 116L122 100V83H148V93H184V80H213V93H234V86Q248 65 262 86V93H289V81H318V93H347V88H370V104L420 116"/>
+      <path stroke="#f5d098" stroke-width="4" stroke-dasharray="4 7" d="M124 90H147M188 87H211M291 88H316M351 95H369M201 45H222M269 47H290"/>
+      <path stroke="#765436" stroke-width="1.6" fill="none" d="M113 32q7 -2 12 4q4 -6 12 -7M149 19q6 0 9 4q3 -5 9 -6M333 36q6 0 9 4q3 -5 9 -6"/>
+    </svg>
+    <div><span class="eyebrow" id="desk-date"></span><h2 id="home-welcome">Welcome to FortLedger</h2>
       <p id="home-guidance">Your daily work at Garh Jaisal, without unnecessary clicks.</p></div>
     <a class="primary" id="home-primary" href="#bookings">New booking</a>
   </div>
   <div id="desk-actions" role="group" aria-label="Daily tasks"></div>
   <section id="home-collections" class="home-collections" hidden>
-    <div><span class="eyebrow">CASH DRAWER · TODAY</span><strong id="home-cash-change">—</strong>
-      <p>Change after cash refunds and expenses, excluding opening cash.</p></div>
-    <div><span class="eyebrow">COLLECTIONS AFTER REFUNDS · ALL METHODS</span>
-      <strong id="home-collections-net">—</strong><span id="home-collections-note"></span></div>
+    <div><span>Cash drawer change</span><strong id="home-cash-change">—</strong><small>Excludes opening cash</small></div>
+    <div><span>Collected</span><strong id="home-collections-net">—</strong><small>All methods · after refunds</small></div>
+    <div><span>Expenses</span><strong id="desk-out">—</strong><small>All methods</small></div>
+    <div><span>Net movement</span><strong id="home-collections-note">—</strong><small>Collected less expenses</small></div>
+    <p id="desk-warning" role="status" hidden></p>
   </section>
   <details id="home-cashbook" class="panel" hidden>
-    <summary>Cashbook · money in and out</summary>
+    <summary>Cashbook</summary>
     <div class="cashbook-filters">
       <label>Business date<input type="date" id="cashbook-date"></label>
       <label>Payment method<select id="cashbook-method">
         <option value="">All methods</option><option value="cash">Cash</option>
         <option value="upi">UPI</option><option value="bank">Bank</option>
         <option value="card">Card</option><option value="unrecorded">Unrecorded</option>
+      </select></label>
+      <label>Department<select id="cashbook-department">
+        <option value="">All departments</option><option value="hotel">Hotel</option>
+        <option value="restaurant">Restaurant</option><option value="shared">Shared</option>
+        <option value="unassigned">Unassigned</option>
       </select></label>
       <button type="button" class="secondary" id="cashbook-refresh">Refresh register</button>
     </div>
@@ -43,6 +57,9 @@
     <p class="muted">Enter payments already made. Check the date and amount before saving.</p>
     <form id="expense-form" class="staff-create">
       <label>Business date<input name="business_date" type="date" required></label>
+      <label>Department<select name="department"><option value="hotel">Hotel</option>
+        <option value="restaurant">Restaurant</option><option value="shared">Shared</option>
+      </select></label>
       <label>Category<select name="category">
         <option value="supplies">Supplies</option><option value="housekeeping">Housekeeping</option>
         <option value="maintenance">Maintenance</option><option value="utilities">Utilities</option>
@@ -136,6 +153,12 @@
   </div></div><p id="booking-results-count" class="booking-results-count" role="status"></p><div class="toolbar"><button id="backup-button" class="secondary" type="button">↓ Download database backup</button></div><div id="booking-list" class="booking-list"><p class="muted">Loading bookings…</p></div><button id="booking-list-more" type="button" class="secondary booking-list-more" hidden>Show more bookings</button></section>
   <section id="invoices" class="panel"><div class="panel-head"><div><h2>Invoices &amp; proformas</h2><p>Create proformas right here. Tax invoice drafts are for accountant review only; statutory issuance remains unavailable.</p></div></div>
   <button type="button" class="primary" id="direct-proforma">Proforma without booking</button>
+  <div id="saved-proformas" hidden>
+    <label>Saved drafts<select id="draft-picker" aria-label="Saved proforma drafts"></select></label>
+    <button type="button" id="draft-open" class="secondary">Open draft</button>
+    <button type="button" id="draft-copy" class="secondary">Duplicate</button>
+  </div>
+  <p id="draft-message" role="status"></p>
   <div class="invoice-quick-create">
     <label for="invoice-booking-select">Choose an existing reservation</label>
     <div class="toolbar">
@@ -680,7 +703,7 @@
   <fieldset id="direct-dates" class="form-grid" hidden disabled>
     <label>Check-in<input type="date" name="checkin" required></label>
     <label>Check-out<input type="date" name="checkout" required></label>
-    <label class="wide">Advance already received (₹, optional, display only)<input name="advance" type="number" step="0.01" min="0" placeholder="0"></label>
+    <label class="wide">Advance paid (₹, optional)<input name="advance" type="number" step="0.01" min="0" placeholder="0"></label>
   </fieldset>
   <div class="form-grid">
     <label class="wide">Guest / group name<input name="guest_name" required maxlength="150"></label>
@@ -689,8 +712,8 @@
   </div>
   <div class="invoice-lines-head"><h3>Accommodation lines</h3><button id="add-invoice-line" type="button" class="secondary">+ Add line</button></div>
   <div id="invoice-line-list"></div>
-  <div id="invoice-totals" class="form-preview"></div><p id="invoice-error" role="alert"></p>
-  <div class="dialog-actions"><button id="cancel-invoice" type="button" class="secondary">Cancel</button><button type="submit" class="primary">Issue proforma PDF</button></div>
+  <div id="invoice-totals" class="form-preview"></div><p id="draft-status" role="status"></p><p id="invoice-error" role="alert"></p>
+  <div class="dialog-actions"><button id="cancel-invoice" type="button" class="secondary">Cancel</button><button type="button" id="draft-save" class="secondary" hidden>Save draft</button><button type="submit" class="primary">Issue proforma PDF</button></div>
   </form></dialog>
 <dialog id="folio-dialog" aria-labelledby="folio-name"><div class="dialog-heading"><div><span class="eyebrow">GUEST FOLIO</span><h2 id="folio-name">Guest settlement</h2></div><button id="close-folio" type="button" class="icon-btn" aria-label="Close">×</button></div>
   <div id="folio-summary" class="form-preview"></div>

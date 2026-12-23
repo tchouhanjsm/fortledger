@@ -3,7 +3,7 @@ import {ensureEntityIdSchema} from './entity-identity.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import {databasePath} from './data-paths.js';
-import { ensureInvoiceSchema } from './invoice-schema.js';
+import { ensureInvoiceSchema,ensureDirectDraftSchema } from './invoice-schema.js';
 import { ensureBusinessSettings } from './business-settings.js';
 import { ensureRestaurantSchema } from './restaurant.js';
 import {ensureRestaurantTablesSchema} from './restaurant-tables.js';
@@ -13,7 +13,7 @@ import {ensureTaxDraftSchema} from './tax-draft.js';
 import {ensureLogoSchema} from './hotel-logo.js';
 import {ensureStaffSchema} from './staff.js';
 import {ensureFinancialAuditSchema} from './financial-audit.js';
-import {ensureExpenseSchema} from './expenses.js';
+import {ensureExpenseSchema,ensureExpenseDepartmentSchema} from './expenses.js';
 import {ensureHousekeepingSchema} from './housekeeping.js';
 import {ensureDailyCloseSchema} from './daily-close.js';
 import {ensureMaintenanceSchema,blockedRoomIds} from './maintenance.js';
@@ -298,6 +298,11 @@ export function openDatabase(filename = databasePath()) {
     // Preserve the established repair for legacy direct room_id records on reopen.
     // This is idempotent DML, not a schema migration.
     db.exec('INSERT OR IGNORE INTO booking_room_allocations(booking_id,room_id) SELECT id,room_id FROM bookings WHERE room_id IS NOT NULL');
+    // Optional v13 additions also apply to existing hotels on first launch.
+    db.transaction(()=>{
+      ensureDirectDraftSchema(db);
+      ensureExpenseDepartmentSchema(db);
+    })();
     db.pragma('journal_mode = WAL');
     return db;
   }catch(error){

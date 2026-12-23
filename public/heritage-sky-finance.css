@@ -169,18 +169,83 @@
 .cashbook-row .outflow{color:#993619}
 #cashbook-rows{max-height:50vh;overflow:auto}
 
-#desk-actions{margin-bottom:16px}
-#dashboard .dashboard-welcome{padding:12px 18px;gap:10px;margin-bottom:16px}
-#dashboard .dashboard-welcome .eyebrow,#dashboard #home-guidance{display:none}
-#dashboard #home-welcome{font-size:23px;margin:0;letter-spacing:normal;overflow-wrap:anywhere}
-@media(max-width:770px){
-  #dashboard .dashboard-welcome{flex-direction:row;align-items:center;padding:10px 12px}
-  #dashboard #home-welcome{font-size:17px}
-  #dashboard #home-primary{padding:12px;font-size:13px}
-  #desk-actions{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
-  #desk-actions .desk-task{padding:13px 10px}
-  #desk-actions .desk-task strong{font-size:14px}
-  #desk-actions .desk-task small{font-size:12px;line-height:1.35}
-  #home-collections{padding:14px;gap:14px}
-  #home-collections>div:last-child{text-align:left}
+/* Today */
+main:has(#dashboard:not([hidden]))>header{align-items:center;gap:8px;margin-bottom:18px}
+main:has(#dashboard:not([hidden]))>header>div:first-child{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+main:has(#dashboard:not([hidden])) header :is(.eyebrow,#workspace-subtitle,#refresh-message:empty){display:none}
+main:has(#dashboard:not([hidden])) header #connection-status{margin:0}
+#dashboard .dashboard-welcome{
+  display:flex;position:relative;isolation:isolate;overflow:hidden;flex-direction:row;
+  background:linear-gradient(105deg,#f7ead4,#f4dfbd);border:1px solid #ebd4af;
+  padding:20px 24px;align-items:center;gap:12px;margin-bottom:16px;min-height:114px
 }
+#dashboard .desk-fort{position:absolute;height:100%;bottom:0;right:15%;z-index:-1;pointer-events:none}
+#dashboard #home-guidance{display:none}
+#dashboard #home-welcome{font-size:clamp(24px,2.2vw,34px);margin:6px 0 0;color:var(--hs-ink);letter-spacing:-.5px;overflow-wrap:anywhere}
+#desk-actions{margin-bottom:16px;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr))}
+#desk-actions .desk-task{border:1px solid var(--hs-border);padding:16px;gap:4px;border-radius:var(--sh-card-radius)}
+#desk-actions .task-symbol{
+  display:grid;place-items:center;border-radius:11px;width:36px;height:36px;
+  background:#e9eff9;color:#36547d;font:600 23px/1 Arial,sans-serif;margin-bottom:6px
+}
+#desk-receive .task-symbol{background:#e1f2ec;color:#186552}
+#desk-pay .task-symbol{background:#fbeae4;color:#9b4529}
+#desk-food .task-symbol{background:#faf0d9;color:#8c591c}
+#desk-actions .desk-task small{font-size:12px;line-height:1.4}
+#home-collections{
+  padding:20px 0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;
+  background:var(--sh-indigo);border-radius:var(--hs-radius);margin-bottom:16px
+}
+#home-collections>div{padding:0 20px}
+#home-collections>div+div{border-left:1px solid #425269}
+#home-collections span{color:#e3eaf1;font-weight:500;line-height:1.3;font-size:13px;margin:0}
+#home-collections strong{color:white;font-family:inherit;font-weight:600;font-size:clamp(20px,1.8vw,29px);letter-spacing:-.5px;margin:6px 0;overflow-wrap:anywhere}
+#home-collections #home-cash-change{color:#a4e6cb}
+#home-collections small{font-size:11px;color:#c8d2df}
+#home-collections #desk-warning{color:white;grid-column:1/-1;padding:8px 18px}
+#dashboard details.panel{padding:16px 20px;margin-bottom:12px}
+#dashboard details.panel>summary{font-size:15px}
+#home-cashbook summary::marker{color:var(--hs-gold)}
+#home-cashbook .cashbook-row{display:grid;align-items:center;grid-template-columns:minmax(0,2fr) 1fr 1fr 1fr;font-size:14px}
+.cashbook-row small{display:block;font-size:12px;color:var(--hs-muted);margin-top:3px}
+.cashbook-row>strong{text-align:right}
+.book-dept{text-transform:capitalize}
+.book-method{justify-self:start;background:#f1f3f5;color:#48576a;font-size:11px;font-weight:650;letter-spacing:.04em;border-radius:6px;padding:4px 8px}
+#saved-proformas{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin:14px 0}
+#saved-proformas label{display:grid;gap:6px;min-width:0;max-width:100%}
+#draft-picker{max-width:100%;min-width:0}
+#invoice-form #direct-dates{padding:0;border:none;min-width:0;margin:12px 0;grid-template-columns:repeat(3,minmax(0,1fr))}
+#invoice-form #direct-dates label{grid-column:auto}
+#invoice-form #direct-dates input{width:100%;min-width:0}
+#draft-status{color:var(--hs-sage);font-size:14px}
+#invoice-form .dialog-actions{margin-top:14px}
+#invoice-form .form-grid label:nth-child(-n+2){grid-column:auto}
+@media(max-width:1150px){
+  #dashboard .desk-fort{right:12%;height:76%}
+  #desk-actions{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  #home-collections{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:16px}
+  #home-collections>div:nth-child(3){border:none}
+}
+@media(max-width:770px){
+  #dashboard .dashboard-welcome{padding:16px;align-items:start;flex-direction:column;min-height:0}
+  #dashboard .desk-fort{right:-30px;height:53%}
+  #dashboard #home-primary{padding:10px 12px;font-size:13px}
+  #desk-actions .desk-task{padding:12px;gap:4px}
+  #desk-actions .desk-task strong{font-size:14px}
+  #desk-actions .task-symbol{width:30px;height:30px;font-size:20px;margin-bottom:2px}
+  #home-collections>div{padding:0 12px}
+  #home-collections span{font-size:12px}
+  #home-collections small{font-size:10px;display:block}
+  #home-cashbook .cashbook-row{grid-template-columns:1fr auto;gap:6px}
+  .cashbook-row>strong{grid-area:1/2}
+  .cashbook-row .book-method{justify-self:end}
+  .cashbook-filters>*{max-width:100%;flex:1 1 130px;min-width:0}
+  .cashbook-filters :is(select,input){min-width:0;max-width:100%}
+  #invoice-form #direct-dates{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #invoice-form #direct-dates label:last-child{grid-column:1/-1}
+  main:has(#dashboard:not([hidden]))>header .header-actions{width:auto;flex-wrap:wrap;display:flex}
+  main:has(#dashboard:not([hidden]))>header .header-actions button{width:auto;flex:1;font-size:12px;padding:8px}
+  main:has(#dashboard:not([hidden]))>header>div:first-child{gap:8px}
+  main:has(#dashboard:not([hidden]))>header{flex-direction:row;flex-wrap:wrap}
+}
+.task-symbol svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}

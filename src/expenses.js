@@ -21,6 +21,14 @@ export function ensureExpenseSchema(db){
     CREATE INDEX IF NOT EXISTS idx_expenses_business_date ON expenses(business_date,id);
   `);
 }
+// Also runs on existing v13 ledgers. The default preserves the distinction
+// between a shared expense and a legacy entry whose department is unknown.
+export function ensureExpenseDepartmentSchema(db){
+  if(!db.pragma('table_info(expenses)').some(column=>column.name==='department')){
+    db.exec(`ALTER TABLE expenses ADD COLUMN department TEXT NOT NULL DEFAULT 'unassigned'
+      CHECK(department IN ('hotel','restaurant','shared','unassigned'))`);
+  }
+}
 export function expenseDate(value){
   if(typeof value!=='string'||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value)||
     !Number.isFinite(Date.parse(value+'T00:00:00Z'))||
@@ -32,6 +40,9 @@ export function recordExpense(db,input,actor){
   if(!actor||!input||typeof input!=='object'||Array.isArray(input))throw new Error('Invalid expense details');
   const business_date=expenseDate(input.business_date);
   const category=input.category,method=input.method;
+  const {department='unassigned'}=input;
+  if(!['hotel','restaurant','shared','unassigned'].includes(department))
+    throw new Error('Choose a valid expense department');
   if(!EXPENSE_CATEGORIES.includes(category))throw new Error('Choose an expense category');
   if(!METHODS.includes(method))throw new Error('Choose cash, UPI, card or bank');
   const amount_paise=toPaise(input.amount);
@@ -47,21 +58,21 @@ export function recordExpense(db,input,actor){
     if(existing){
       if(existing.business_date!==business_date||existing.category!==category||
         existing.amount_paise!==amount_paise||existing.method!==method||
-        existing.payee!==payee||existing.note!==note)
+        existing.payee!==payee||existing.note!==note||existing.department!==department)
         throw new Error('Expense request ID already used with different details');
       return {...existing,already_recorded:true};
     }
     const inserted=db.prepare(`INSERT INTO expenses
-      (business_date,category,amount_paise,method,payee,note,request_id,actor_id,actor_username)
-      VALUES(?,?,?,?,?,?,?,?,?)`).run(business_date,category,amount_paise,method,payee,note,
-      request_id,actor.id,actor.username);
+      (business_date,category,amount_paise,method,payee,note,request_id,actor_id,actor_username,department)
+      VALUES(?,?,?,?,?,?,?,?,?,?)`).run(business_date,category,amount_paise,method,payee,note,
+      request_id,actor.id,actor.username,department);
     const id=Number(inserted.lastInsertRowid);
-    recordAudit(db,actor,'expense.recorded','expense',id,{business_date,category,amount_paise,method});
+    recordAudit(db,actor,'expense.recorded','expense',id,{business_date,category,amount_paise,method,department});
     return {...db.prepare('SELECT * FROM expenses WHERE id=?').get(id),already_recorded:false};
   })();
 }
 export function listExpenses(db,date){
   date=expenseDate(date);
-  return db.prepare(`SELECT id,business_date,category,amount_paise,method,payee,note,
+  return db.prepare(`SELECT id,business_date,category,department,amount_paise,method,payee,note,
     actor_username,created_at FROM expenses WHERE business_date=? ORDER BY id DESC`).all(date);
 }

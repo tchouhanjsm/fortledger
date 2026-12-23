@@ -787,7 +787,19 @@ function renderDeskActions(){
   function action(id,title,hint,run){
     const button=label('button',undefined,'desk-task');
     button.type='button';button.id=id;
-    button.append(label('strong',title),label('small',hint));
+    const icon=label('span',undefined,'task-symbol');
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.setAttribute('viewBox','0 0 24 24');
+    const path=document.createElementNS(svg.namespaceURI,'path');
+    path.setAttribute('d',{
+      'desk-receive':'M19 5L5 19M5 7V19H17',
+      'desk-pay':'M5 19L19 5M7 5H19V17',
+      'desk-invoice':'M5 3H15L19 7V21H5ZM14 3V8H19M9 12H15M9 16H14',
+      'desk-food':'M3 3V8Q3 12 7 12Q11 12 11 8V3M7 3V21M19 3Q15 5 15 14H19M19 3V21'
+    }[id]);
+    svg.append(path);icon.append(svg);
+    icon.setAttribute('aria-hidden','true');
+    button.append(icon,label('strong',title),label('small',hint));
     button.onclick=run;actions.append(button);
   }
   if(can('payments.write')&&canVisitView('bookings'))
@@ -812,7 +824,10 @@ function renderDashboard(){
   if(!currentUser)return;
   renderDeskActions();
   const firstName=currentUser.display_name.split(/\s+/)[0];
-  const hour=new Date().getHours();
+  const now=new Date();
+  const hour=Number(new Intl.DateTimeFormat('en-GB',{hour:'2-digit',hourCycle:'h23',timeZone:'Asia/Kolkata'}).format(now));
+  $('#desk-date').textContent=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',
+    weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(now);
   const greeting=hour<12?'Good morning':hour<17?'Good afternoon':'Good evening';
   $('#home-welcome').textContent=greeting+', '+firstName;
   const cashier=currentUser.role==='cashier';
@@ -1011,6 +1026,7 @@ async function renderCashbook(){
   list.replaceChildren();status.textContent='';
   if(!can('finance.read')||!$('#home-cashbook').open)return;
   const date=$('#cashbook-date').value,method=$('#cashbook-method').value;
+  const department=$('#cashbook-department').value;
   if(!date){status.textContent='Choose a business date.';return;}
   status.textContent='Loading register…';
   try{
@@ -1019,26 +1035,29 @@ async function renderCashbook(){
     const rows=document.createDocumentFragment();
     let received=0,paid=0;
     for(const item of entries){
-      if(method&&method!==item.method)continue;
+      if((method&&method!==item.method)||(department&&department!==item.department))continue;
       const amount=item.signed_paise;
       if(amount<0)paid-=amount;else received+=amount;
       if(!Number.isSafeInteger(received)||!Number.isSafeInteger(paid))
         throw new Error('Register total exceeds the supported range.');
       const row=label('div',undefined,'cashbook-row');
       const ref=item.kind==='Expense'?voucherNumber({business_date:date,id:item.source_id}):'#'+item.source_id;
-      row.append(label('span',[item.kind+' '+ref,item.party,item.method.toUpperCase()].filter(Boolean).join(' · ')),
+      const source=label('div');
+      source.append(label('strong',item.party||item.kind),label('small',item.kind+' '+ref));
+      row.append(source,label('span',item.department,'book-dept'),label('span',item.method.toUpperCase(),'book-method'),
         label('strong',(amount>0?'+':'')+money(amount),amount<0?'outflow':'inflow'));
       rows.append(row);
     }
     status.textContent=rows.childElementCount?
       'In '+money(received)+' · Out '+money(paid)+' · Change '+money(received-paid):
-      'No entries for this date and method.';
+      'No entries match these filters.';
     list.append(rows);
   }catch(error){if(revision===cashbookRevision)status.textContent=error.message;}
 }
 $('#home-cashbook').ontoggle=renderCashbook;
 $('#cashbook-date').onchange=renderCashbook;
 $('#cashbook-method').onchange=renderCashbook;
+$('#cashbook-department').onchange=renderCashbook;
 $('#cashbook-refresh').onclick=renderCashbook;
 async function renderCollections(){
   $('#home-cashbook').hidden=!can('finance.read');
@@ -1062,16 +1081,15 @@ async function renderCollections(){
     const preview=prepareDailyClosing(report);
     $('#home-cash-change').textContent=money(preview.cash_net_movement_paise);
     $('#home-collections-net').textContent=money(report.net_collections_paise);
-    $('#home-collections-note').textContent='Expenses paid '+money(report.expenses_paid_paise)+
-      ' · Net across all methods '+money(report.net_cash_movement_paise)+
-      ' · Hotel '+money(report.hotel_received_paise)+
-      ' · Restaurant '+money(report.restaurant_received_paise)+
-      ' · Refunds '+money(report.refunds_recorded_paise)+
-      (report.unrecorded_method_paise>0?' · METHOD REVIEW '+money(report.unrecorded_method_paise):'');
+    $('#desk-out').textContent=money(report.expenses_paid_paise);
+    $('#home-collections-note').textContent=money(report.net_cash_movement_paise);
+    $('#desk-warning').hidden=!report.unrecorded_method_paise;
+    $('#desk-warning').textContent='Review missing payment method · '+money(report.unrecorded_method_paise);
   }catch(error){
-    $('#home-cash-change').textContent='—';
-    $('#home-collections-net').textContent='Not available';
-    $('#home-collections-note').textContent=error.message;
+    for(const id of ['home-cash-change','home-collections-net','desk-out','home-collections-note'])
+      $('#'+id).textContent='—';
+    $('#desk-warning').hidden=false;
+    $('#desk-warning').textContent=error.message;
   }
 }
 function voucherNumber(entry){
@@ -1089,7 +1107,7 @@ function voucherButton(entry){
     for(const [name,value] of [
       ['Voucher',voucherNumber(entry)],['Date',entry.business_date],
       ['Paid to',entry.payee||'______________________'],['Amount',money(entry.amount_paise)],
-      ['Method',entry.method.toUpperCase()],['Category',entry.category],
+      ['Department',entry.department],['Method',entry.method.toUpperCase()],['Category',entry.category],
       ['Purpose',entry.note||'—'],['Recorded by',entry.actor_username]
     ])fields.append(label('dt',name),label('dd',value));
     const signatures=label('footer');
@@ -1119,7 +1137,7 @@ async function renderExpenseList(){
       const row=label('div',undefined,'expense-entry');
       row.append(label('strong',money(entry.amount_paise)));
       const detail=label('div',undefined,'expense-entry-details');
-      detail.append(label('span',entry.category+' · '+entry.method),
+      detail.append(label('span',entry.department+' · '+entry.category+' · '+entry.method),
         label('small',['Payee: '+(entry.payee||'not recorded'),'Recorded by: '+entry.actor_username].join(' · ')));
       row.append(detail,voucherButton(entry));list.append(row);
     }
@@ -1380,6 +1398,7 @@ function renderInvoices(){
   }
   $('#invoice-create-proforma').disabled=!can('invoices.write')||!available.length;
   $('#direct-proforma').disabled=!can('invoices.write');
+  void loadDrafts();
   $('#invoice-new-booking').disabled=!can('bookings.write')||!can('invoices.write');
   const list=$('#invoice-list');list.replaceChildren();
   if(!invoices.length)list.append(label('p','No proformas yet. Create one above without leaving Invoices.','muted'));
@@ -2411,13 +2430,83 @@ $('#invoice-new-booking').onclick=()=>{
   openNew();invoiceBookingAfterCreate=true;
   $('#invoice-quick-message').textContent='Save the reservation; its proforma editor opens automatically here.';
 };
+let activeDraft=null,draftRevision=0,draftBusy=false;
+async function loadDrafts(){
+  const revision=++draftRevision;
+  if(!can('invoices.write'))return;
+  const picker=$('#draft-picker');
+  try{
+    const drafts=await api('/api/invoices/drafts');
+    if(revision!==draftRevision)return;
+    const previous=picker.value;
+    picker.replaceChildren();
+    for(const draft of drafts){
+      const text=['#'+draft.id,draft.guest_name,draft.checkin,draft.checkout].filter(Boolean).join(' · ');
+      picker.add(new Option(text,String(draft.id),false,previous===String(draft.id)));
+    }
+    $('#saved-proformas').hidden=!drafts.length;
+    $('#draft-message').textContent='';
+  }catch(error){
+    if(revision===draftRevision)$('#draft-message').textContent='Drafts unavailable. '+error.message;
+  }
+}
+async function openDraft(copy){
+  const id=$('#draft-picker').value;
+  if(!id||draftBusy)return;
+  const button=$('#draft-open'),duplicate=$('#draft-copy');
+  button.disabled=duplicate.disabled=true;
+  try{
+    const draft=await api('/api/invoices/drafts/'+id);
+    if($('#invoice-dialog').open||$('#invoices').hidden)return;
+    openDirectProforma(draft,copy);
+  }catch(error){$('#draft-message').textContent=error.message;}
+  finally{button.disabled=duplicate.disabled=false;}
+}
+$('#draft-open').onclick=()=>openDraft(false);
+$('#draft-copy').onclick=()=>openDraft(true);
+function directBody(form){
+  const body={lines:readInvoiceLines()};
+  for(const key of ['guest_name','bill_to','bill_to_address','checkin','checkout','advance'])
+    body[key]=form.elements.namedItem(key).value;
+  return body;
+}
+$('#draft-save').onclick=async()=>{
+  const form=$('#invoice-form');
+  if(invoiceBookingId!==null||draftBusy)return;
+  const body=directBody(form);
+  if(!body.guest_name.trim()){form.elements.guest_name.focus();form.elements.guest_name.reportValidity();return;}
+  draftBusy=true;
+  $('#draft-save').disabled=true;
+  $('#invoice-error').textContent='';
+  try{
+    const draft=await api('/api/invoices/drafts',{method:'POST',body:JSON.stringify({...activeDraft,body})});
+    activeDraft={id:draft.id,version:draft.version};
+    $('#draft-save').textContent='Save draft';
+    $('#draft-status').textContent=JSON.stringify(body)===JSON.stringify(directBody(form))?
+      'Draft #'+draft.id+' saved in Invoices.':'New changes are unsaved.';
+    void loadDrafts();
+  }catch(error){
+    $('#invoice-error').textContent=error.message;
+    if(error.httpStatus===409){
+      activeDraft=null;
+      $('#invoice-dialog-title').textContent='Unsaved copy';
+      $('#draft-save').textContent='Save as new draft';
+    }
+  }
+  finally{draftBusy=false;$('#draft-save').disabled=false;}
+};
+$('#invoice-dialog').addEventListener('cancel',event=>{if(draftBusy)event.preventDefault();});
 function invoiceMode(direct){
+  activeDraft=null;
+  $('#draft-status').textContent='';
+  $('#draft-save').hidden=!direct;
+  $('#draft-save').textContent='Save draft';
   const form=$('#invoice-form');
   form.reset();
   $('#direct-dates').hidden=$('#direct-dates').disabled=!direct;
   $('#invoice-dialog-title').textContent=direct?'Proforma without booking':'Review and issue';
   $('#invoice-guidance').textContent=direct?
-    'Download only. Save the PDF before closing. This creates no booking, payment or register entry.':
+    'Reopen saved drafts in Invoices. An advance shown here does not record a payment.':
     'Edit accommodation lines before issuing. Saved proformas are immutable.';
   form.elements.bill_to.required=!direct;
   form.elements.bill_to.placeholder=direct?'Defaults to guest name':'';
@@ -2432,12 +2521,24 @@ function directNights(){
   const nights=(fields.checkout.valueAsNumber-fields.checkin.valueAsNumber)/86400000;
   return nights>0&&nights<=366?nights:0;
 }
-function openDirectProforma(){
+function openDirectProforma(draft=null,copy=false){
   if(!can('invoices.write'))return;
   invoiceBookingId=null;
   const form=invoiceMode(true);
   form.elements.checkin.value=hotelToday();
-  makeInvoiceLine({description:'',rooms:1,nights:1,rate:''});
+  if(draft?.body){
+    for(const key of ['guest_name','bill_to','bill_to_address','checkin','checkout','advance'])
+      form.elements.namedItem(key).value=draft.body[key]??'';
+    if(copy)form.elements.advance.value='';
+    else activeDraft={id:draft.id,version:draft.version};
+    $('#invoice-dialog-title').textContent=copy?'New copy':'Edit draft #'+draft.id;
+    for(const line of draft.body.lines){
+      makeInvoiceLine(line);
+      if(Number(line.nights)!==directNights())
+        $('#invoice-line-list').lastElementChild.querySelector('[name=nights]').dataset.manual='true';
+    }
+  }
+  if(!$('#invoice-line-list').childElementCount)makeInvoiceLine({description:'',rooms:1,nights:1,rate:''});
   $('#invoice-dialog').showModal();
   form.elements.guest_name.focus();
 }
@@ -2470,7 +2571,7 @@ function makeInvoiceLine(item={description:'',rooms:1,nights:1,rate:0}){
     if(key==='description'){input.maxLength=200;input.setAttribute('list','room-descriptions');}
     field.append(input);row.append(field);
   }
-  const remove=label('button','Remove','secondary');remove.type='button';remove.onclick=()=>{row.remove();previewInvoice();};
+  const remove=label('button','Remove','secondary');remove.type='button';remove.onclick=()=>{row.remove();$('#draft-status').textContent='';previewInvoice();};
   row.append(remove);$('#invoice-line-list').append(row);
   previewInvoice();
 }
@@ -2511,13 +2612,16 @@ function createInvoice(booking){
 }
 $('#add-invoice-line').onclick=()=>{
   if(document.querySelectorAll('.invoice-line-edit').length>=20)return;
+  $('#draft-status').textContent='';
   makeInvoiceLine(invoiceBookingId===null?{description:'',rooms:1,nights:directNights()||1,rate:''}:undefined);
 };
-$('#close-invoice').onclick=()=>$('#invoice-dialog').close();
-$('#cancel-invoice').onclick=()=>$('#invoice-dialog').close();
+$('#close-invoice').onclick=$('#cancel-invoice').onclick=()=>{
+  if(!draftBusy)$('#invoice-dialog').close();
+};
 $('#invoice-form').oninput=event=>{
   if(invoiceBookingId===null){
     $('#invoice-error').textContent='';
+    $('#draft-status').textContent='';
     if(event.target.name==='nights')event.target.dataset.manual='true';
     if(['checkin','checkout'].includes(event.target.name)&&directNights()){
       for(const field of document.querySelectorAll('#invoice-line-list [name=nights]'))

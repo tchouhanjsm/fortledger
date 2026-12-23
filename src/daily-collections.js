@@ -85,23 +85,23 @@ export function dailyCashbook(db,date){
   validateDay(date);
   return db.prepare(`
     SELECT p.created_at AS recorded_at, 'Hotel payment' AS kind, p.id AS source_id,
-      b.guest_name AS party, p.method, p.amount_paise AS signed_paise
+      b.guest_name AS party, p.method, p.amount_paise AS signed_paise, 'hotel' AS department
     FROM payments p JOIN bookings b ON b.id=p.booking_id
     WHERE date(p.created_at,'+330 minutes')=@date
     UNION ALL
-    SELECT r.created_at,'Hotel refund',r.id,b.guest_name,r.method,-r.amount_paise
+    SELECT r.created_at,'Hotel refund',r.id,b.guest_name,r.method,-r.amount_paise,'hotel'
     FROM payment_refunds r JOIN bookings b ON b.id=r.booking_id
     WHERE date(r.created_at,'+330 minutes')=@date
     UNION ALL
-    SELECT created_at,'Restaurant bill',id,'',payment_method,total_paise
+    SELECT created_at,'Restaurant bill',id,'',payment_method,total_paise,'restaurant'
     FROM restaurant_bills WHERE payment_method!='room' AND date(created_at,'+330 minutes')=@date
     UNION ALL
     SELECT s.created_at,'Restaurant settlement',b.id,COALESCE(g.guest_name,b.manual_guest),
-      s.method,b.total_paise
+      s.method,b.total_paise,'restaurant'
     FROM restaurant_settlements s JOIN restaurant_bills b ON b.id=s.restaurant_bill_id
     LEFT JOIN bookings g ON g.id=b.booking_id WHERE date(s.created_at,'+330 minutes')=@date
     UNION ALL
-    SELECT created_at,'Expense',id,COALESCE(NULLIF(payee,''),category),method,-amount_paise
+    SELECT created_at,'Expense',id,COALESCE(NULLIF(payee,''),category),method,-amount_paise,department
     FROM expenses WHERE business_date=@date
     ORDER BY recorded_at DESC,kind,source_id DESC
   `).all({date});
