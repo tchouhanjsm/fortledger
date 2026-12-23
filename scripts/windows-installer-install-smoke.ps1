@@ -65,8 +65,13 @@ try{
   $upgrade=Start-Process -FilePath $Installer -ArgumentList ($argsToSetup + '/TASKS=startatlogin') -PassThru -Wait
   if ($upgrade.ExitCode -ne 0) { throw ('Automatic same-PC checkpoint upgrade failed: '+$upgrade.ExitCode) }
   if(-not (Test-Path -LiteralPath $startup -PathType Leaf)){throw 'Missing sign-in shortcut after opting in.'}
-  if($shell.CreateShortcut($startup).TargetPath -ne (Join-Path $target 'FortLedger.exe')){
-    throw 'Sign-in shortcut must open the same local launcher.'
+  # The runner's TEMP can contain an 8.3 profile name. Use the same full
+  # path comparison as the desktop shortcut, including after the upgrade.
+  $startupLink=$shell.CreateShortcut($startup)
+  $actualLauncher=[IO.Path]::GetFullPath($startupLink.TargetPath)
+  $expectedLauncher=[IO.Path]::GetFullPath((Join-Path $target 'FortLedger.exe'))
+  if($actualLauncher -ne $expectedLauncher -or -not (Test-Path -LiteralPath $actualLauncher -PathType Leaf)){
+    throw "Sign-in shortcut must open the same local launcher. Expected $expectedLauncher, found $actualLauncher."
   }
   $pair=@(Get-ChildItem -LiteralPath $checkpointFolder -Filter 'fortledger-*.flbk' -File)
   if ($pair.Count -ne 1 -or -not (Test-Path -LiteralPath ([IO.Path]::ChangeExtension($pair[0].FullName,'.flba'))) -or -not (Test-Path -LiteralPath $checkpointKey)) {
