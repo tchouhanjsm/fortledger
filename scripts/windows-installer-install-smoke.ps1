@@ -31,6 +31,8 @@ try{
   }
   $startMenu=Join-Path ([Environment]::GetFolderPath('Programs')) 'FortLedger.lnk'
   $desktop=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'FortLedger.lnk'
+  $startup=Join-Path ([Environment]::GetFolderPath('Startup')) 'FortLedger - Open local desk.lnk'
+  if(Test-Path -LiteralPath $startup){throw 'Start at sign-in must be opt-in.'}
   foreach($shortcut in @($startMenu,$desktop)){
     if(-not (Test-Path -LiteralPath $shortcut -PathType Leaf)){
       throw ('Installer did not create the staff shortcut: '+$shortcut)
@@ -60,8 +62,12 @@ try{
   $createdSynthetic=$true
   $beforeDb=(Get-FileHash -LiteralPath $live -Algorithm SHA256).Hash
   $beforeAuth=(Get-FileHash -LiteralPath $ownerFile -Algorithm SHA256).Hash
-  $upgrade=Start-Process -FilePath $Installer -ArgumentList $argsToSetup -PassThru -Wait
+  $upgrade=Start-Process -FilePath $Installer -ArgumentList ($argsToSetup + '/TASKS=startatlogin') -PassThru -Wait
   if ($upgrade.ExitCode -ne 0) { throw ('Automatic same-PC checkpoint upgrade failed: '+$upgrade.ExitCode) }
+  if(-not (Test-Path -LiteralPath $startup -PathType Leaf)){throw 'Missing sign-in shortcut after opting in.'}
+  if($shell.CreateShortcut($startup).TargetPath -ne (Join-Path $target 'FortLedger.exe')){
+    throw 'Sign-in shortcut must open the same local launcher.'
+  }
   $pair=@(Get-ChildItem -LiteralPath $checkpointFolder -Filter 'fortledger-*.flbk' -File)
   if ($pair.Count -ne 1 -or -not (Test-Path -LiteralPath ([IO.Path]::ChangeExtension($pair[0].FullName,'.flba'))) -or -not (Test-Path -LiteralPath $checkpointKey)) {
     throw 'Installer did not publish a paired encrypted backup and sealed local key.'
@@ -87,6 +93,7 @@ try{
       [IO.File]::ReadAllText($marker) -ne 'synthetic data separation sentinel') {
     throw 'Uninstall changed separate persistent hotel data — unsafe.'
   }
+  if(Test-Path -LiteralPath $startup){throw 'Stale sign-in shortcut after uninstall.'}
   $reinstall=Start-Process -FilePath $Installer -ArgumentList $argsToSetup -PassThru -Wait
   if ($reinstall.ExitCode -ne 0) { throw ('Reinstall with preserved ledger failed: '+$reinstall.ExitCode) }
   if ((Get-FileHash -LiteralPath $live -Algorithm SHA256).Hash -ne $beforeDb -or
