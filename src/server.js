@@ -54,7 +54,7 @@ import {ROLE_PERMISSIONS} from './access.js';
 import {transitionBooking,assertBookingEditAllowed} from './booking-transitions.js';
 import {dailyCollections,dailyCashbook} from './daily-collections.js';
 import {restaurantReconciliation} from './restaurant-reconciliation.js';
-import {recordExpense,listExpenses} from './expenses.js';
+import {recordExpense,listExpenses,vendorNames,vendorHistory} from './expenses.js';
 import {listHousekeeping,markRoomState} from './housekeeping.js';
 import {createDailyClose,getDailyClose,reviewDailyClose,unreviewedDailyCloses} from './daily-close.js';
 import {roomPerformance} from './room-performance.js';
@@ -331,6 +331,9 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
       const entry=createDailyClose(db,req.body,req.actor);
       res.status(entry.already_recorded?200:201).json(entry);
     }catch(error){next(error);}
+  });
+  app.get('/api/finance/vendors',(req,res)=>{
+    res.json(req.query.payee===undefined?vendorNames(db):vendorHistory(db,req.query.payee));
   });
   app.get('/api/finance/expenses',(req,res,next)=>{
     try{res.json(listExpenses(db,req.query.date));}catch(error){next(error);}

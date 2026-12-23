@@ -76,3 +76,15 @@ export function listExpenses(db,date){
   return db.prepare(`SELECT id,business_date,category,department,amount_paise,method,payee,note,
     actor_username,created_at FROM expenses WHERE business_date=? ORDER BY id DESC`).all(date);
 }
+
+// Derive suggestions from paid expenses. A new payee never requires registration.
+export function vendorNames(db){
+  return db.prepare(`SELECT payee FROM expenses WHERE payee<>''
+    GROUP BY payee COLLATE NOCASE ORDER BY max(id) DESC`).pluck().all();
+}
+export function vendorHistory(db,payee){
+  if(typeof payee!=='string'||!payee.trim()||payee.length>120)throw new Error('Choose a payee');
+  return db.prepare(`SELECT id,business_date,category,department,amount_paise,method,payee,
+    note,actor_username FROM expenses WHERE payee=? COLLATE NOCASE
+    ORDER BY business_date DESC,id DESC`).all(payee.trim());
+}

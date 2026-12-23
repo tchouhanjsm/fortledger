@@ -70,10 +70,15 @@
       <label>Payment method<select name="method"><option value="cash">Cash</option>
         <option value="upi">UPI</option><option value="card">Card</option>
         <option value="bank">Bank transfer</option></select></label>
-      <label>Payee<input name="payee" maxlength="120" placeholder="Optional"></label>
+      <label>Payee<input name="payee" maxlength="120" list="vendor-names" autocomplete="off" placeholder="Type or select a name"></label>
+      <datalist id="vendor-names"></datalist>
       <label>Note<input name="note" maxlength="300" placeholder="Optional receipt / reason"></label>
       <button type="submit" class="primary">Save expense</button>
     </form>
+    <details id="vendor-history" hidden>
+      <summary id="vendor-title">Payment history</summary>
+      <div id="vendor-entries"></div>
+    </details>
     <p id="expense-message" role="status"></p><div id="expense-list"></div>
   </details>
   <div id="home-kpis" class="home-kpis"></div>
@@ -700,6 +705,8 @@
 <dialog id="invoice-dialog" aria-labelledby="invoice-dialog-title"><form id="invoice-form">
   <div class="dialog-heading"><div><span class="eyebrow">PROFORMA INVOICE</span><h2 id="invoice-dialog-title">Review and issue</h2></div><button id="close-invoice" type="button" class="icon-btn" aria-label="Close">×</button></div>
   <p id="invoice-guidance" class="muted">Edit accommodation lines before issuing. Saved proformas are immutable.</p>
+  <div class="proforma-workspace">
+  <div class="proforma-inputs">
   <fieldset id="direct-dates" class="form-grid" hidden disabled>
     <label>Check-in<input type="date" name="checkin" required></label>
     <label>Check-out<input type="date" name="checkout" required></label>
@@ -712,7 +719,12 @@
   </div>
   <div class="invoice-lines-head"><h3>Accommodation lines</h3><button id="add-invoice-line" type="button" class="secondary">+ Add line</button></div>
   <div id="invoice-line-list"></div>
-  <div id="invoice-totals" class="form-preview"></div><p id="draft-status" role="status"></p><p id="invoice-error" role="alert"></p>
+  <div id="invoice-totals" class="form-preview"></div>
+  </div>
+  <details id="proforma-preview"><summary>Live proforma preview</summary>
+    <section id="proforma-paper" aria-label="Proforma preview"></section>
+  </details>
+  </div><p id="draft-status" role="status"></p><p id="invoice-error" role="alert"></p>
   <div class="dialog-actions"><button id="cancel-invoice" type="button" class="secondary">Cancel</button><button type="button" id="draft-save" class="secondary" hidden>Save draft</button><button type="submit" class="primary">Issue proforma PDF</button></div>
   </form></dialog>
 <dialog id="folio-dialog" aria-labelledby="folio-name"><div class="dialog-heading"><div><span class="eyebrow">GUEST FOLIO</span><h2 id="folio-name">Guest settlement</h2></div><button id="close-folio" type="button" class="icon-btn" aria-label="Close">×</button></div>
