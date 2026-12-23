@@ -1005,7 +1005,46 @@ async function renderRoomPerformance(){
 $('#room-performance-form').onsubmit=async event=>{
   event.preventDefault();await renderRoomPerformance();
 };
+let cashbookRevision=0;
+async function renderCashbook(){
+  const revision=++cashbookRevision;
+  const list=$('#cashbook-rows'),status=$('#cashbook-status');
+  list.replaceChildren();status.textContent='';
+  if(!can('finance.read')||!$('#home-cashbook').open)return;
+  const date=$('#cashbook-date').value,method=$('#cashbook-method').value;
+  if(!date){status.textContent='Choose a business date.';return;}
+  status.textContent='Loading register…';
+  try{
+    const entries=await api('/api/finance/cashbook?date='+encodeURIComponent(date));
+    if(revision!==cashbookRevision)return;
+    const rows=document.createDocumentFragment();
+    let received=0,paid=0;
+    for(const item of entries){
+      if(method&&method!==item.method)continue;
+      const amount=item.signed_paise;
+      if(amount<0)paid-=amount;else received+=amount;
+      if(!Number.isSafeInteger(received)||!Number.isSafeInteger(paid))
+        throw new Error('Register total exceeds the supported range.');
+      const row=label('div',undefined,'cashbook-row');
+      const ref=item.kind==='Expense'?voucherNumber({business_date:date,id:item.source_id}):'#'+item.source_id;
+      row.append(label('span',[item.kind+' '+ref,item.party,item.method.toUpperCase()].filter(Boolean).join(' · ')),
+        label('strong',(amount>0?'+':'')+money(amount),amount<0?'outflow':'inflow'));
+      rows.append(row);
+    }
+    status.textContent=rows.childElementCount?
+      'In '+money(received)+' · Out '+money(paid)+' · Change '+money(received-paid):
+      'No entries for this date and method.';
+    list.append(rows);
+  }catch(error){if(revision===cashbookRevision)status.textContent=error.message;}
+}
+$('#home-cashbook').ontoggle=renderCashbook;
+$('#cashbook-date').onchange=renderCashbook;
+$('#cashbook-method').onchange=renderCashbook;
+$('#cashbook-refresh').onclick=renderCashbook;
 async function renderCollections(){
+  $('#home-cashbook').hidden=!can('finance.read');
+  if(!$('#cashbook-date').value)$('#cashbook-date').value=hotelToday();
+  if($('#home-cashbook').open)void renderCashbook();
   const panel=$('#home-collections');
   $('#home-expenses').hidden=!can('finance.write');
   $('#home-closing').hidden=!can('finance.write');

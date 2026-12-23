@@ -24,6 +24,20 @@
     <div><span class="eyebrow">COLLECTIONS AFTER REFUNDS · ALL METHODS</span>
       <strong id="home-collections-net">—</strong><span id="home-collections-note"></span></div>
   </section>
+  <details id="home-cashbook" class="panel" hidden>
+    <summary>Cashbook · money in and out</summary>
+    <div class="cashbook-filters">
+      <label>Business date<input type="date" id="cashbook-date"></label>
+      <label>Payment method<select id="cashbook-method">
+        <option value="">All methods</option><option value="cash">Cash</option>
+        <option value="upi">UPI</option><option value="bank">Bank</option>
+        <option value="card">Card</option><option value="unrecorded">Unrecorded</option>
+      </select></label>
+      <button type="button" class="secondary" id="cashbook-refresh">Refresh register</button>
+    </div>
+    <p id="cashbook-status" role="status"></p>
+    <div id="cashbook-rows"></div>
+  </details>
   <details id="home-expenses" class="panel" hidden>
     <summary>Pay money &amp; reprint vouchers</summary>
     <p class="muted">Enter payments already made. Check the date and amount before saving.</p>

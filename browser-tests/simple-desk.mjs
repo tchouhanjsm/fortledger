@@ -43,6 +43,13 @@ try{
   await page.click('#expense-form button[type=submit]');
   await page.waitForFunction(()=>document.querySelector('#home-collections-note').textContent.includes('-₹950.00'));
   assert.equal(await page.innerText('#home-cash-change'),'-₹850.00');
+  await page.click('#home-cashbook summary');
+  await page.waitForFunction(()=>document.querySelectorAll('.cashbook-row').length===2);
+  assert.match(await page.innerText('#cashbook-status'),/Change -₹950.00/);
+  await page.selectOption('#cashbook-method','cash');
+  await page.waitForFunction(()=>document.querySelectorAll('.cashbook-row').length===1);
+  assert.match(await page.innerText('#cashbook-status'),/Change -₹850.00/);
+  assert.match(await page.innerText('#cashbook-rows'),/PV-\d{4}-0001/);
   for(const [id,focus] of [['receive','bookings'],['invoice','invoice-booking-select'],['food','menu-search']]){
     await page.goto(home);
     await page.click('#desk-'+id);

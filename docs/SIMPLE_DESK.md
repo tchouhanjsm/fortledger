@@ -26,7 +26,7 @@ Trial case: issue a ₹9,000 proforma, take ₹4,500 by UPI, add ₹1,500 in foo
 | --- | --- | --- |
 | Daily desk | Reach outstanding stays, expenses, proformas and the permitted restaurant screen directly. Print a saved payment voucher without another expense. | First implementation |
 | Local browser access | One Windows host opens at sign-in by choice. A missing external drive should not trigger a folder wizard for routine work. | Requires Windows trial |
-| Cashbook | One dated list of payments, refunds and expenses with hotel and restaurant filters. Separate cash, bank, UPI and card. Track internal transfers separately. | Planned |
+| Cashbook | One dated list of payments, refunds and expenses with hotel and restaurant filters. Separate cash, bank, UPI and card. Track internal transfers separately. | Date and method filters implemented. Department filters and transfers remain planned. |
 | Invoice editor | Start without a reservation, duplicate drafts, enter nights and inclusive rates, apply advances, combine or separate food, retain terms and export a compact PDF. | Planned |
 | Final documents | Accountant verifies numbering, tax treatment, originals and correction process. Prove the trial case including retry and refund. | Issuance remains disabled |
 | Closing | Count cash against opening plus cash receipts less cash refunds and payouts. Explain differences and export the register. | Existing close to simplify |

@@ -1,5 +1,5 @@
 export const VIEWS={
-  dashboard:{title:'Operations dashboard',subtitle:'Your most important work, in one place.',sections:['dashboard']},
+  dashboard:{title:'Today',subtitle:'Payments, bills and guest stays.',sections:['dashboard']},
   bookings:{title:'Bookings & guest stays',subtitle:'Calendar, arrivals, advances and balances.',sections:['stats','calendar','bookings']},
   guests:{title:'Guest directory',subtitle:'Returning guests and their explicitly linked stays.',sections:['guests']},
   rooms:{title:'Room inventory',subtitle:'Seven physical rooms and their accommodation categories.',sections:['rooms']},
