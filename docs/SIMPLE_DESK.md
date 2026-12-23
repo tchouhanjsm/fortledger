@@ -52,7 +52,7 @@ Open **Invoices → Saved drafts**, choose the guest and date, then select **Ope
 
 ### Daily cashbook
 
-Record expenses against Hotel, Restaurant or Shared. Check the selected department before saving. Earlier records remain Unassigned. Apply date, method and department together to review a till. Totals in the open cashbook reflect its filters. The Today summary remains hotel-wide for the current India business date. Drawer change excludes the opening float. Net movement includes digital transactions as well as cash.
+Record expenses against Hotel, Restaurant or Shared. Check the selected department before saving. Earlier records remain Unassigned. Apply date, method and department together to review a till. Totals in the open cashbook reflect its filters. The Today summary remains hotel-wide for the current India business date determined by the hotel host, not a phone’s clock. A device-date mismatch is disclosed. The summary and open cashbook read the same transactional snapshot; Today shows its date, and the register shows the chosen date and filters. Visible desk data refreshes on focus and periodically. Untouched default dates roll at India midnight, while a deliberately selected date or unsaved/pending entry is retained with a warning to check the date before posting. Drawer change excludes the opening float. Net movement includes digital transactions as well as cash.
 
 ### Browser access and updates
 
@@ -65,3 +65,35 @@ The default local address works on the host only. For a second device, first con
 The proforma editor shows guest details and the amount due as you type. On a narrow screen, open **Live proforma preview** to review it. The downloaded PDF adds the configured payment details and property terms. Previewing does not save, issue or collect anything.
 
 Under **Pay money**, start typing a previous payee or enter a new name. Select a match and open **Payment history** to see all recorded expense payments for that name across dates and departments. Reprint a voucher from its row. Two vendors with the same name share the same history, so use distinct names for them. The list comes from existing expenses and needs no separate registration.
+
+### Expense response recovery
+
+The browser keeps only the unresolved expense request ID for the signed-in operator on that browser origin, not the payee, note or amount. If a response is lost or the desk is reloaded, **Check pending expense** looks up that exact original request. If already recorded, it recovers its voucher without writing another transaction. If not found, staff may explicitly confirm the actual payment and retry using the same request ID; a delayed original request can never create a second row with that ID. After a confirmed save/recovery, a genuinely separate payment is allowed. Never clear browser data or switch devices/origins to retry an uncertain payment; review the original dated cashbook before entering another expense in that case. Private browser storage must be usable to record expenses.
+### Financial safety: review before combined settlement
+
+The folio presents the exact accommodation amount, unpaid food bill IDs and amounts, and the selected methods in the confirmation. The server checks the review token in the same write transaction after looking up an existing request marker. A new charge, changed allocation, or replaced bill requires refreshing and explicitly confirming again; the stale request writes nothing. An uncertain response can recover the original request in the open app even if the folio is now paid. This records staff-confirmed money received; it does not collect money.
+
+### CEO release hold — critical review, 23 December 2026
+
+**Do not release to hotel staff or use live records until demonstrated P0 financial and host-recovery failures are closed, then complete physical acceptance.** Passing earlier automated tests did not reproduce the concurrency and restart cases. Keep one host, one ledger, and five primary staff destinations; simplify before automating.
+
+| Priority | Acceptance evidence required |
+|---|---|
+| P0 — combined settlement | The explicitly reviewed accommodation and food allocations must still match inside the write transaction. A new room charge or equal-total allocation change requires a new review, not a larger or differently allocated payment. Retry an already-saved request without another write. |
+| P0 — uncertain expense/payment save | A response lost after posting followed by re-entry, including ₹950 versus ₹950.00, must recover the existing event or retain its retry identity. Legitimate second purchases after acknowledgement remain possible. No automatic posting. |
+| P0 — outstanding queue | Paid accommodation with unpaid linked food remains in Receive Money, including checked-out guests; show combined and food due, preserve separate payment records and settle through the guest folio. |
+| P0 — date and freshness | India business-day rollover refreshes untouched defaults without rewriting intentional historic dates. Two active browsers must be able to refresh the same authoritative collections and cashbook values. |
+| P0 — Windows and recovery | Interrupted fresh setup must be safely retryable, never overwrite pre-existing credentials or data; independent restored encrypted pair must prove owner login, original records and startup. |
+| P1 — staff UI and automation | Premium compact responsive design, fewer duplicate actions, full-due suggestion and original receipt printing, prior counted-cash suggestion with explicit staff confirmation, truthful live amounts and protected editable drafts. |
+| P2 — extras | Paired internal transfers and monthly summaries only after critical integrity/recovery gates. No new platform, kitchen tickets, or mandatory subscriptions. |
+
+A reviewed screenshot is not deployment evidence. Do not enable statutory GST issuance, unverified automatic collection, or production release just because the CI suite is green.
+
+
+### Accommodation payment response recovery
+
+A direct accommodation payment retains its opaque request ID for the signed-in operator and booking on this browser origin. **Check pending payment** reads the original receipt via its booking, request ID and the actor recorded in the immutable payment audit. It never posts a payment on load. A recovered receipt shows its original amount and method and clears the form; a new actual payment requires a separate explicit confirmation. If the request was not found, review the real funds, then retry using the same reference. A delayed original write and changed retry cannot create two payments from one reference. Do not clear storage, switch devices or switch bookings to retry an uncertain receipt; review the original booking's payment ledger first.
+
+Recovering a previous expense or accommodation payment does not save the current form. Equivalent values (including decimal formatting such as 950 versus 950.00) are cleared after recovery. A distinct draft remains visible for review and a separate explicit submission; this prevents both duplicate retries and lost new work.
+
+Direct accommodation receipts now require the currently reviewed accommodation due, net paid and adjusted total to match inside the same server transaction. A combined settlement or other receipt/adjustment arriving first rejects the stale review without another payment. If actual excess funds arrived, the operator explicitly confirms the amount above the current due; the review and confirmation are audited. The browser requires current secure-context Web Locks for new payment/expense submissions to serialize same-origin tabs; unsupported browsers can still check saved references read-only and should use a current browser at the hotel’s secure address.

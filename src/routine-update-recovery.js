@@ -40,7 +40,7 @@ export function verifyRoutineUpdateBackup({
     throw new Error('Latest encrypted checkpoint is not recent; review backup health');
   const status=health({env});
   if(status?.restorable!==true||status?.owner_auth_present!==true||
-     status?.owner_credential_recoverable!==true||
+     status?.owner_credential_recoverable!==true||status?.owner_credential_matches_local!==true||
      (policy.scope==='independent'&&status?.independent_drive!==true))
     throw new Error('Encrypted hotel ledger and owner credentials must pass isolated recovery checks');
   return policy;

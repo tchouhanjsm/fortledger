@@ -28,6 +28,8 @@ test('unallocated queue checks physical assignment count and excludes cancellati
 test('outstanding queue excludes cancelled records',()=>{
   assert.equal(matchesWorkQueue(base,'outstanding',today),true);
   assert.equal(matchesWorkQueue({...base,due_paise:0},'outstanding',today),false);
+  assert.equal(matchesWorkQueue({...base,status:'checked_out',due_paise:0,restaurant_due_paise:150000},'outstanding',today),true);
+  assert.equal(matchesWorkQueue({...base,status:'cancelled',due_paise:0,restaurant_due_paise:150000},'outstanding',today),false);
   assert.equal(matchesWorkQueue({...base,status:'cancelled'},'outstanding',today),false);
   assert.equal(matchesWorkQueue(base,'all',today),true);
 });

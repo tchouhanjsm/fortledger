@@ -28,7 +28,7 @@ test('combined lost response replays original settlement even though folio is no
   const db=openDatabase(':memory:');
   try{
     const {bookingId}=fixture(db),request_id=randomUUID();
-    const options={request_id,accommodation_method:'bank',bank_reference:'UTR-441299'};
+    const options={request_id,accommodation_method:'bank',bank_reference:'UTR-441299',review_token:getGuestFolio(db,bookingId).review_token};
     const initial=settleCombined(db,bookingId,'upi',actor,options);
     const originalCount=db.prepare('SELECT COUNT(*) n FROM payments').get().n;
     const replay=settleCombined(db,bookingId,'upi',actor,options);
@@ -42,7 +42,7 @@ test('combined lost response replays original settlement even though folio is no
     assert.equal(db.prepare('SELECT COUNT(*) n FROM folio_settlement_requests').get().n,1);
     assert.throws(()=>settleCombined(db,bookingId,'cash',actor,options),/different details/);
     assert.throws(()=>settleCombined(db,bookingId,'upi',actor,{...options,bank_reference:'UTR-NEW'}),/different details/);
-    assert.throws(()=>settleCombined(db,bookingId,'upi',actor,{...options,request_id:randomUUID()}),/No outstanding/);
+    assert.throws(()=>settleCombined(db,bookingId,'upi',actor,{...options,request_id:randomUUID()}),/Folio changed/);
   }finally{db.close();}
 });
 test('separate food payment replays once, including after the booking is checked out',()=>{
@@ -65,7 +65,7 @@ test('food-only combined settlement and accommodation-only settlement both repla
     try{
       const {bookingId,bill}=fixture(db,{advance});
       if(!advance)settleRoomBill(db,bookingId,bill.id,'upi',actor,{request_id:randomUUID()});
-      const request_id=randomUUID(),options={request_id};
+      const request_id=randomUUID(),options={request_id,review_token:getGuestFolio(db,bookingId).review_token};
       const first=settleCombined(db,bookingId,'cash',actor,options);
       const replay=settleCombined(db,bookingId,'cash',actor,options);
       assert.equal(replay.already_recorded,true);
@@ -80,7 +80,7 @@ test('v9 disk backup upgrades transactionally and preserves all historical folio
   try{
     db=openDatabase(file);
     const {bookingId}=fixture(db);
-    settleCombined(db,bookingId,'cash',actor);
+    settleCombined(db,bookingId,'cash',actor,{review_token:getGuestFolio(db,bookingId).review_token});
     const oldPayments=db.prepare('SELECT COUNT(*) n FROM payments').get().n;
     db.exec('DROP TABLE folio_settlement_requests');
     db.pragma('user_version = 9');
@@ -122,7 +122,7 @@ test('authenticated API requires request ID and returns 200 replay response with
     assert.equal((await post(route,food)).status,200);
     const combined='/api/bookings/'+bookingId+'/folio/settle-combined';
     assert.equal((await post(combined,{method:'cash'})).status,400);
-    const input={method:'cash',request_id:randomUUID()};
+    const input={method:'cash',request_id:randomUUID(),review_token:getGuestFolio(db,bookingId).review_token};
     const first=await post(combined,input),second=await post(combined,input);
     assert.equal(first.status,201);
     assert.equal(second.status,200);

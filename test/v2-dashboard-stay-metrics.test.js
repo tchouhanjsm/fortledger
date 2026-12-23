@@ -37,3 +37,8 @@ test('dashboard uses common stay-state selector and never labels reserved rooms 
   assert.match(app,/\['In-house rooms',stays\.in_house_rooms/);
   assert.doesNotMatch(app,/\['Occupied tonight'/);
 });
+
+ test('outstanding totals include checked-out food-only folios and exclude cancellation',()=>{
+  const records=[stay('checked_out',{due_paise:0,restaurant_due_paise:150000}),stay('reserved',{due_paise:10000,restaurant_due_paise:5000}),stay('cancelled',{due_paise:99999,restaurant_due_paise:99999})];
+  assert.equal(stayMetrics(records,today).guest_outstanding_paise,165000);
+});

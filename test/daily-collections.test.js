@@ -51,7 +51,7 @@ test('only owner or manager can see financial reconciliation',async()=>{
   const password='synthetic-owner-pass-123';
   createStaff(db,{username:'cashier1',display_name:'Cashier',role:'cashier',password:'synthetic-cashier-pass-123'});
   createStaff(db,{username:'manager1',display_name:'Manager',role:'manager',password:'synthetic-manager-pass-123'});
-  const server=createApp(db,{authRecord:createPasswordRecord(password)}).listen(0,'127.0.0.1');
+  const server=createApp(db,{authRecord:createPasswordRecord(password),businessDate:()=> '2026-12-02'}).listen(0,'127.0.0.1');
   await new Promise(resolve=>server.once('listening',resolve));
   const base='http://127.0.0.1:'+server.address().port;
   const login=async(username,pass)=>{
@@ -71,6 +71,21 @@ test('only owner or manager can see financial reconciliation',async()=>{
     assert.equal((await fetch(book)).status,401);
     assert.equal((await fetch(book,{headers:{Cookie:cashier}})).status,403);
     assert.equal((await fetch(book,{headers:{Cookie:manager}})).status,200);
+    const desk=base+'/api/finance/desk?today=2026-12-02&date=2026-12-02';
+    assert.equal((await fetch(desk)).status,401);
+    assert.equal((await fetch(desk,{headers:{Cookie:cashier}})).status,403);
+    const deskResponse=await fetch(desk,{headers:{Cookie:manager}});
+    assert.equal(deskResponse.status,200);
+    assert.equal(deskResponse.headers.get('cache-control'),'no-store');
+    const snapshot=await deskResponse.json();
+    assert.equal(snapshot.report.business_date,'2026-12-02');
+    assert.deepEqual(snapshot.register,[]);
+    const spoofed=await fetch(base+'/api/finance/desk?today=2025-01-01&register=today',{headers:{Cookie:manager}});
+    const hostSnapshot=await spoofed.json();
+    assert.equal(hostSnapshot.report.business_date,'2026-12-02');
+    assert.equal(hostSnapshot.register_date,'2026-12-02');
+    const historical=await fetch(base+'/api/finance/desk?date=2026-12-01',{headers:{Cookie:manager}});
+    assert.equal((await historical.json()).register_date,'2026-12-01');
     const owner=await login('owner',password);
     assert.equal((await fetch(endpoint,{headers:{Cookie:owner}})).status,200);
   }finally{await new Promise(resolve=>server.close(resolve));db.close();}

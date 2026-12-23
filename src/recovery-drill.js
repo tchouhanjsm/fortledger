@@ -5,6 +5,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {databasePath,authPath} from './data-paths.js';
+import {loadPasswordRecord} from './auth.js';
 import {restoreDatabase,validateBackup} from './restore.js';
 
 function digest(db){
@@ -55,11 +56,13 @@ export async function runRecoveryDrill({source=databasePath(),auth=authPath(),re
       const original=createHash('sha256').update(fs.readFileSync(auth)).digest('hex');
       const recovered=createHash('sha256').update(fs.readFileSync(copied)).digest('hex');
       if(original!==recovered)throw new Error('Administrator credential backup verification failed');
+      try{if(!loadPasswordRecord(copied))throw new Error();}
+      catch{throw new Error('Administrator authentication record is missing or invalid');}
       authVerified=true;
     }
-    return {ok:true,schema_tables:before.tables,rooms:summary.rooms,
-      bookings:summary.bookings,admin_auth_copied:authVerified,
-      disclaimer:'Automated isolated local rehearsal only; no actual off-device recovery or Windows installation verified'};
+    return {ok:authVerified,sqlite_restored:true,schema_tables:before.tables,rooms:summary.rooms,
+      bookings:summary.bookings,admin_auth_copied:authVerified,owner_login_verified:false,
+      disclaimer:'Automated isolated local rehearsal only; no actual owner login, off-device recovery or Windows installation verified'};
   }finally{
     live?.close();verified?.close();restored?.close();
     fs.rmSync(scratch,{recursive:true,force:true});
@@ -68,8 +71,10 @@ export async function runRecoveryDrill({source=databasePath(),auth=authPath(),re
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   try{
     const r=await runRecoveryDrill();
+    if(!r.ok)throw new Error('Complete owner credential recovery was not demonstrated');
     console.log('PASS: isolated recovery rehearsal; '+r.rooms+' rooms, '+r.bookings+' bookings, '+r.schema_tables+' tables verified.');
     console.log('Admin credential copy verified:',r.admin_auth_copied?'yes':'no');
+    console.log('Actual original owner login: NOT VERIFIED.');
     console.log('NOT a physical off-device disaster-recovery verification.');
   }catch(error){console.error('FAIL: recovery rehearsal:',error.message);process.exitCode=1;}
 }

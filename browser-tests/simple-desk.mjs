@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {openDatabase} from '../src/database.js';
 import {createApp} from '../src/server.js';
+import {importMenuCsv,listMenu,createRestaurantBill} from '../src/restaurant.js';
 
 const db=openDatabase(':memory:');
 const server=createApp(db).listen(0,'127.0.0.1');
@@ -15,6 +16,7 @@ try{
   page.on('pageerror',error=>errors.push(error.message));
   const home='http://127.0.0.1:'+server.address().port+'/#dashboard';
   await page.goto(home);
+  await page.waitForFunction(()=>Boolean(document.querySelector('#expense-form [name=business_date]').value));
   await page.locator('#desk-pay').click();
   assert.equal(await page.evaluate(()=>document.activeElement.id),'expense-amount');
   await page.selectOption('#expense-form [name=department]','restaurant');
@@ -112,6 +114,208 @@ try{
     await page.waitForFunction(id=>document.activeElement.id===id,focus);
     if(id==='receive')assert.equal(await page.inputValue('#booking-work-filter'),'outstanding');
   }
+  importMenuCsv(db,'name,category,price,tax_rate\nDinner,Food,750,0');
+  const foodOnlyBookingId=Number(db.prepare(`INSERT INTO bookings(guest_name,checkin,checkout,rooms_count,category,nightly_rate_paise,status)
+    VALUES('Food only balance','2026-12-01','2026-12-02',1,'Unassigned',450000,'checked_in')`).run().lastInsertRowid);
+  db.prepare("INSERT INTO payments(booking_id,amount_paise,method) VALUES(?,450000,'cash')").run(foodOnlyBookingId);
+  createRestaurantBill(db,{payment_method:'room',booking_id:foodOnlyBookingId,items:[{menu_item_id:listMenu(db)[0].id,quantity:2}]});
+  db.prepare("UPDATE bookings SET status='checked_out' WHERE id=?").run(foodOnlyBookingId);
+  await page.goto(home);await page.reload();await page.click('#desk-receive');
+  const foodOnly=page.locator('#booking-list .booking-row').filter({hasText:'Food only balance'});
+  await foodOnly.waitFor();
+  assert.match(await foodOnly.innerText(),/Food due ₹1,500.00/);
+  await foodOnly.getByRole('button',{name:'Review / settle folio'}).click();
+  await page.waitForFunction(()=>document.querySelector('#folio-summary').textContent.includes('Combined due ₹1,500.00'));
+  await page.click('#close-folio');
+  await page.goto(home);
+  // Server commits, but the browser loses the response. Reload, re-enter the
+  // equivalent amount representation, and recover the original voucher.
+  await page.click('#desk-pay');
+  let lost=false;
+  await page.route('**/api/finance/expenses',async route=>{
+    if(route.request().method()!=='POST'||lost)return route.continue();
+    lost=true;
+    const saved=await route.fetch();
+    assert.equal(saved.status(),201);
+    await route.abort();
+  });
+  const expenses=page.locator('#expense-form');
+  await expenses.locator('[name=amount]').fill('950');
+  await expenses.locator('[name=payee]').fill('Retry test');
+  await expenses.locator('button[type=submit]').click();
+  await page.waitForFunction(()=>document.querySelector('#expense-message').textContent.includes('outcome not confirmed'));
+  const expenseCount=db.prepare('SELECT COUNT(*) AS n FROM expenses').get().n;
+  assert.equal(lost,true);
+  assert.equal(await page.locator('#expense-recover').isVisible(),true);
+  await page.reload();
+  await page.click('#desk-pay');
+  await expenses.locator('[name=amount]').fill('950.00');
+  await expenses.locator('[name=payee]').fill('Retry test');
+  await expenses.locator('button[type=submit]').click();
+  await page.waitForFunction(()=>document.querySelector('#expense-message').textContent.includes('Previous expense recovered'));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM expenses').get().n,expenseCount);
+  await page.locator('#expense-recover').waitFor({state:'hidden'});
+  assert.equal(await page.locator('#expense-message .voucher-print').count(),1);
+  assert.equal(await expenses.locator('[name=amount]').inputValue(),'');
+  await expenses.locator('[name=amount]').fill('950.00');
+  await expenses.locator('[name=payee]').fill('Retry test');
+  await expenses.locator('button[type=submit]').click();
+  await page.waitForFunction(()=>document.querySelector('#expense-message').textContent.includes('Expense saved.'));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM expenses').get().n,expenseCount+1);
+  // A failure before commit also keeps the request reference. Lookup is
+  // read-only; edited details require a fresh human confirmation and retry.
+  let unsavedRequest;
+  await page.unroute('**/api/finance/expenses');
+  await page.route('**/api/finance/expenses',async route=>{
+    if(route.request().method()!=='POST')return route.continue();
+    const details=route.request().postDataJSON();
+    if(!unsavedRequest){unsavedRequest=details.request_id;return route.abort();}
+    assert.equal(details.request_id,unsavedRequest);
+    return route.continue();
+  });
+  await expenses.locator('[name=amount]').fill('600');
+  await expenses.locator('button[type=submit]').click();
+  await page.waitForFunction(()=>document.querySelector('#expense-message').textContent.includes('outcome not confirmed'));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM expenses').get().n,expenseCount+1);
+  await page.click('#expense-recover');
+  await page.waitForFunction(()=>document.querySelector('#expense-message').textContent.includes('No saved expense'));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM expenses').get().n,expenseCount+1);
+  await expenses.locator('[name=amount]').fill('650');
+  page.once('dialog',dialog=>dialog.dismiss());
+  await expenses.locator('button[type=submit]').click();
+  await page.waitForFunction(()=>!document.querySelector('#expense-form button[type=submit]').disabled);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM expenses').get().n,expenseCount+1);
+  page.once('dialog',dialog=>dialog.accept());
+  await expenses.locator('button[type=submit]').click();
+  await page.waitForFunction(()=>document.querySelector('#expense-message').textContent.includes('Expense saved.'));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM expenses').get().n,expenseCount+2);
+  assert.equal(db.prepare('SELECT amount_paise FROM expenses WHERE request_id=?').get(unsavedRequest).amount_paise,65000);
+
+  // Recovering an old request must not silently erase a different new draft.
+  await page.waitForFunction(()=>!document.querySelector('#expense-form button[type=submit]').disabled);
+  await page.unroute('**/api/finance/expenses');
+  let lostOldExpense=false;
+  await page.route('**/api/finance/expenses',async route=>{
+    if(route.request().method()!=='POST'||lostOldExpense)return route.continue();
+    lostOldExpense=true;
+    assert.equal((await route.fetch()).status(),201);
+    await route.abort();
+  });
+  await expenses.locator('[name=amount]').fill('710');
+  await expenses.locator('[name=payee]').fill('Old expense');
+  await expenses.locator('button[type=submit]').click();
+  await page.waitForFunction(()=>document.querySelector('#expense-message').textContent.includes('outcome not confirmed'));
+  const oldExpenseCount=db.prepare('SELECT COUNT(*) AS n FROM expenses').get().n;
+  await page.reload();
+  await page.click('#desk-pay');
+  await expenses.locator('[name=amount]').fill('820');
+  await expenses.locator('[name=payee]').fill('New vendor');
+  await expenses.locator('[name=note]').fill('New delivery');
+  await expenses.locator('button[type=submit]').click();
+  await page.waitForFunction(()=>document.querySelector('#expense-message').textContent.includes('Your current draft was retained'));
+  await page.locator('#expense-recover').waitFor({state:'hidden'});
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM expenses').get().n,oldExpenseCount);
+  assert.equal(await expenses.locator('[name=amount]').inputValue(),'820');
+  assert.equal(await expenses.locator('[name=payee]').inputValue(),'New vendor');
+  assert.equal(await expenses.locator('[name=note]').inputValue(),'New delivery');
+  await expenses.locator('button[type=submit]').click();
+  await page.waitForFunction(()=>document.querySelector('#expense-message').textContent.includes('Expense saved.'));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM expenses').get().n,oldExpenseCount+1);
+  assert.equal(db.prepare("SELECT amount_paise FROM expenses WHERE payee='New vendor'").get().amount_paise,82000);
+
+  // Same lost-acknowledgment failure on direct accommodation collection.
+  const created=await page.request.post(home.split('/#')[0]+'/api/bookings',{data:{
+    guest_name:'Payment recovery guest',checkin:'2027-01-12',checkout:'2027-01-13',
+    rooms_count:1,category:'Unassigned',meal_plan:'CP',nightly_rate:4500,amount_paid:0
+  }});
+  assert.equal(created.status(),201);
+  const bookingId=(await created.json()).id;
+  await page.goto(home.replace('#dashboard','#bookings'));
+  await page.reload();
+  await page.selectOption('#booking-work-filter','all');
+  await page.selectOption('#booking-status-filter','all');
+  const bookingRow=page.locator('.booking-row').filter({hasText:'Payment recovery guest'});
+  await bookingRow.getByRole('button',{name:'+ Payment'}).click();
+  const paymentForm=page.locator('#booking-payment-form');
+  let lostPayment=false;
+  const paymentPattern='**/api/bookings/'+bookingId+'/payments';
+  await page.route(paymentPattern,async route=>{
+    if(route.request().method()!=='POST'||lostPayment)return route.continue();
+    lostPayment=true;
+    assert.equal((await route.fetch()).status(),201);await route.abort();
+  });
+  await paymentForm.locator('[name=amount]').fill('950');
+  await paymentForm.locator('[name=method]').selectOption('upi');
+  page.once('dialog',dialog=>dialog.accept());
+  await page.click('#payment-submit');
+  await page.waitForFunction(()=>document.querySelector('#payment-message').textContent.includes('could not be confirmed'));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM payments WHERE booking_id=?').get(bookingId).n,1);
+  await page.click('#payment-cancel');
+  await page.reload();
+  await page.selectOption('#booking-work-filter','all');
+  await page.selectOption('#booking-status-filter','all');
+  await bookingRow.getByRole('button',{name:'Recover payment'}).click();
+  await paymentForm.locator('[name=amount]').fill('950.00');
+  await paymentForm.locator('[name=method]').selectOption('upi');
+  await page.click('#payment-submit');
+  await page.waitForFunction(()=>document.querySelector('#payment-message').textContent.includes('No new payment recorded.'));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM payments WHERE booking_id=?').get(bookingId).n,1);
+  await page.locator('#payment-recover').waitFor({state:'hidden'});
+  assert.equal(await paymentForm.locator('[name=amount]').inputValue(),'');
+  // A legitimate subsequent payment with identical amount is a new intent.
+  await paymentForm.locator('[name=amount]').fill('950.00');
+  await paymentForm.locator('[name=method]').selectOption('upi');
+  page.once('dialog',dialog=>dialog.accept());
+  await page.click('#payment-submit');
+  await page.locator('#booking-payment-dialog').waitFor({state:'hidden'});
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM payments WHERE booking_id=?').get(bookingId).n,2);
+  // A distinct incoming payment draft survives recovering an old payment.
+  await bookingRow.getByRole('button',{name:'+ Payment'}).click();
+  lostPayment=false;
+  await paymentForm.locator('[name=amount]').fill('550');
+  await paymentForm.locator('[name=method]').selectOption('upi');
+  page.once('dialog',dialog=>dialog.accept());
+  await page.click('#payment-submit');
+  await page.waitForFunction(()=>document.querySelector('#payment-message').textContent.includes('could not be confirmed'));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM payments WHERE booking_id=?').get(bookingId).n,3);
+  await page.click('#payment-cancel');
+  await page.reload();
+  await page.selectOption('#booking-work-filter','all');
+  await page.selectOption('#booking-status-filter','all');
+  await bookingRow.getByRole('button',{name:'Recover payment'}).click();
+  await paymentForm.locator('[name=amount]').fill('650');
+  await paymentForm.locator('[name=method]').selectOption('cash');
+  await page.click('#payment-submit');
+  await page.waitForFunction(()=>document.querySelector('#payment-message').textContent.includes('Your current draft was retained'));
+  await page.locator('#payment-recover').waitFor({state:'hidden'});
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM payments WHERE booking_id=?').get(bookingId).n,3);
+  assert.equal(await paymentForm.locator('[name=amount]').inputValue(),'650');
+  assert.equal(await paymentForm.locator('[name=method]').inputValue(),'cash');
+  page.once('dialog',dialog=>dialog.accept());
+  await page.click('#payment-submit');
+  await page.locator('#booking-payment-dialog').waitFor({state:'hidden'});
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM payments WHERE booking_id=?').get(bookingId).n,4);
+  assert.equal(db.prepare("SELECT amount_paise FROM payments WHERE booking_id=? AND method='cash'").get(bookingId).amount_paise,65000);
+  // Unsupported browsers can still look up receipts but cannot start a new
+  // application-managed payment/expense without the cross-tab locking guard.
+  await page.addInitScript(()=>Object.defineProperty(navigator,'locks',{value:undefined,configurable:true}));
+  await page.reload();
+  await page.selectOption('#booking-work-filter','all');
+  await page.selectOption('#booking-status-filter','all');
+  await bookingRow.getByRole('button',{name:'+ Payment'}).click();
+  await paymentForm.locator('[name=amount]').fill('20');
+  await paymentForm.locator('[name=method]').selectOption('upi');
+  await page.click('#payment-submit');
+  await page.waitForFunction(()=>document.querySelector('#payment-message').textContent.includes('current supported browser'));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM payments WHERE booking_id=?').get(bookingId).n,4);
+  await page.click('#payment-cancel');
+  await page.goto(home);
+  await page.click('#desk-pay');
+  const beforeUnsupported=db.prepare('SELECT COUNT(*) AS n FROM expenses').get().n;
+  await expenses.locator('[name=amount]').fill('25');
+  await expenses.locator('button[type=submit]').click();
+  await page.waitForFunction(()=>document.querySelector('#expense-message').textContent.includes('current supported browser'));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM expenses').get().n,beforeUnsupported);
   await page.goto(home);
   await page.setViewportSize({width:1280,height:850});
   await page.click('#desk-invoice');

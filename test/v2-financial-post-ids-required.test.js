@@ -40,9 +40,42 @@ test('public booking/payment/restaurant POSTs require stable client IDs and repl
     assert.equal((await post('/api/bookings',{...booking,guest_name:'Other Guest',request_id})).status,400);
     const payPath='/api/bookings/'+created.payload.id+'/payments';
     assert.equal((await post(payPath,{amount:100,method:'upi'})).status,400);
-    const payment={request_id:randomUUID(),amount:100,method:'upi'};
+    const payment={request_id:randomUUID(),amount:100,method:'upi',
+      expected_due_paise:450000,expected_paid_paise:0,expected_total_paise:450000};
+    assert.equal((await post(payPath,{request_id:randomUUID(),amount:100,method:'upi'})).status,409);
     assert.equal((await post(payPath,payment)).status,201);
+    assert.equal((await post(payPath,{...payment,request_id:randomUUID()})).status,409);
     assert.equal((await post(payPath,payment)).status,200);
+    assert.equal((await post(payPath,{...payment,amount:'100.00'})).status,200);
+    const lookupPath=payPath+'/request/'+payment.request_id;
+    const lookup=async(path=lookupPath)=>{
+      const res=await fetch(root+path,{headers:{Cookie:cookie}});
+      return {status:res.status,payload:await res.json()};
+    };
+    const found=await lookup();
+    assert.equal(found.status,200);
+    assert.equal(found.payload.payment.amount_paise,10000);
+    assert.equal(found.payload.payment.booking_id,created.payload.id);
+    assert.equal((await lookup('/api/bookings/999/payments/request/'+payment.request_id)).payload.payment,null);
+    const ownerCookie=cookie;
+    for(const role of ['manager','frontdesk']){
+      const username='pay-'+role,password='payment-test-synthetic-pass-123';
+      createStaff(db,{username,display_name:role,role,password});
+      const session=await fetch(root+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({username,password})});
+      assert.equal(session.status,200);
+      cookie=session.headers.get('set-cookie').split(';')[0];
+      assert.equal((await lookup()).status,200);
+      assert.equal((await lookup()).payload.payment,null);
+      assert.equal((await post(payPath,payment)).status,400);
+      const currentPaid=db.prepare('SELECT SUM(amount_paise) AS paid FROM payments WHERE booking_id=?').get(created.payload.id).paid;
+      const mine={...payment,request_id:randomUUID(),expected_paid_paise:currentPaid,expected_due_paise:450000-currentPaid};
+      assert.equal((await post(payPath,mine)).status,201);
+      assert.equal((await lookup(payPath+'/request/'+mine.request_id)).payload.payment.amount_paise,10000);
+      assert.equal((await post(payPath,mine)).status,200);
+    }
+    cookie=ownerCookie;
+
     // The original booking/payment owner session remains valid; authenticated
     // restaurant sales now require a separate restaurant cashier identity.
     createStaff(db,{username:'pos-test',display_name:'POS Test',role:'cashier',
@@ -53,6 +86,7 @@ test('public booking/payment/restaurant POSTs require stable client IDs and repl
       })});
     assert.equal(posLogin.status,200);
     cookie=posLogin.headers.get('set-cookie').split(';')[0];
+    assert.equal((await lookup()).status,403);
     const item=listMenu(db)[0];
     const bill={payment_method:'cash',items:[{menu_item_id:item.id,quantity:1,
       unit_price_paise:item.price_paise,tax_rate:item.tax_rate}]};
@@ -61,7 +95,7 @@ test('public booking/payment/restaurant POSTs require stable client IDs and repl
     assert.equal((await post('/api/restaurant/bills',billRequest)).status,201);
     assert.equal((await post('/api/restaurant/bills',billRequest)).status,200);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM bookings').get().n,1);
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM payments').get().n,1);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM payments').get().n,3);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM restaurant_bills').get().n,1);
   }finally{await new Promise(resolve=>server.close(resolve));db.close();}
 });

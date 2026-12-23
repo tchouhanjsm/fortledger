@@ -1,6 +1,6 @@
 # FortLedger on staff phones + wired LAN receipt printer (owner guide)
 
-**Scope:** Operates on the **one existing Windows hotel PC**, one SQLite database and your existing router/switch. This is not a guest-facing website, hosted app, Bluetooth workflow, or a cloud print service. No paid subscription required. A physically connected hotel printer, real telephone and router have **NOT** been tested by GitHub CI.
+**Scope:** Operates on the **one existing Windows hotel PC**, one SQLite database and your existing router/switch. This is not a guest-facing website, hosted app, Bluetooth workflow, or a cloud print service. No paid subscription required. A physically connected hotel printer, real telephone and router have **NOT** been tested by GitHub CI. The host shortcut uses its own loopback URL even in LAN mode; authorized phones use the separately configured HTTPS address.
 
 ## A. Phone access on the same hotel network
 

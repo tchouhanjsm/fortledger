@@ -17,14 +17,14 @@ test('combined hotel and restaurant room charge settlement is atomic and idempot
     assert.equal(before.accommodation.due_paise,450000);
     assert.equal(before.restaurant_due_paise,30000);
     assert.equal(before.combined_due_paise,480000);
-    const combined=settleCombined(db,id,'upi');
+    const combined=settleCombined(db,id,'upi',null,{review_token:getGuestFolio(db,id).review_token});
     assert.equal(combined.total_paid_paise,480000);
     assert.equal(combined.restaurant_bills_settled,1);
     assert.equal(getGuestFolio(db,id).combined_due_paise,0);
     assert.equal(db.prepare('SELECT SUM(amount_paise) AS paid FROM payments WHERE booking_id=?').get(id).paid,900000);
     assert.equal(db.prepare('SELECT count(*) AS n FROM restaurant_settlements').get().n,1);
     assert.throws(()=>settleRoomBill(db,id,food.id,'cash'),/already settled/);
-    assert.throws(()=>settleCombined(db,id,'upi'),/No outstanding/);
+    assert.throws(()=>settleCombined(db,id,'upi',null,{review_token:getGuestFolio(db,id).review_token}),/No outstanding/);
   }finally{db.close();}
 });
 test('individual food settlement reduces combined balance without modifying accommodation payment',()=>{
@@ -38,7 +38,7 @@ test('individual food settlement reduces combined balance without modifying acco
     settleRoomBill(db,bookingId,bill.id,'card');
     assert.equal(getGuestFolio(db,bookingId).combined_due_paise,450000);
     assert.equal(db.prepare('SELECT count(*) AS n FROM payments').get().n,0);
-    assert.equal(settleCombined(db,bookingId,'cash').restaurant_bills_settled,0);
+    assert.equal(settleCombined(db,bookingId,'cash',null,{review_token:getGuestFolio(db,bookingId).review_token}).restaurant_bills_settled,0);
     assert.equal(getGuestFolio(db,bookingId).combined_due_paise,0);
   }finally{db.close();}
 });

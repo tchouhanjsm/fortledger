@@ -1,3 +1,4 @@
+import {runFinanceFreshnessSmoke} from './finance-freshness-smoke.mjs';
 /* Real Chromium smoke: disposable in-memory hotel, no external API or actual guests. */
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
@@ -511,6 +512,7 @@ try{
   await runBillingDocumentsRegisterSmoke(browser);
   await runHistoricalPdfIdentificationsSmoke(browser);
   await runLanPrinterOwnerSetupSmoke(browser);
+  await runFinanceFreshnessSmoke(browser);
   console.log('PASS: Chromium receipt-loss reconciliation, booking/payment flow, responsive 320(reflow proxy)/360/390/768/1024/1280/1440/1920 px.');
 }finally{
   await browser?.close();

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {openDatabase} from '../src/database.js';
 import {runRecoveryDrill} from '../src/recovery-drill.js';
+import {savePasswordRecord} from '../src/auth.js';
 import {createProforma} from '../src/invoices.js';
 import {createStaff} from '../src/staff.js';
 import {importMenuCsv,listMenu,createRestaurantBill} from '../src/restaurant.js';
@@ -24,13 +25,14 @@ test('isolated recovery rehearsal verifies hotel data, invoice snapshots, staff,
     importMenuCsv(db,'name,category,price,tax_rate\nTea,Beverages,105,5');
     createRestaurantBill(db,{items:[{menu_item_id:listMenu(db)[0].id,quantity:1}],payment_method:'cash'});
     db.close();
-    fs.writeFileSync(auth,'{"synthetic":"credential placeholder"}',{mode:0o600});
+    savePasswordRecord(auth,'synthetic-original-owner-password-123');
     const sourceHash=fs.statSync(source).size;
     const result=await runRecoveryDrill({source,auth});
     assert.equal(result.ok,true);
     assert.equal(result.rooms,7);
     assert.equal(result.bookings,1);
     assert.equal(result.admin_auth_copied,true);
+    assert.equal(result.owner_login_verified,false);
     assert.ok(result.schema_tables>=12);
     assert.doesNotMatch(JSON.stringify(result),/DO NOT PRINT PRIVATE TEST GUEST|synthetic-password-123/);
     assert.equal(fs.statSync(source).size,sourceHash);
@@ -48,7 +50,10 @@ test('recovery rehearsal fails closed when administrator file is missing or data
     await assert.rejects(()=>runRecoveryDrill({source,auth}),/authentication file missing/);
     const result=await runRecoveryDrill({source,auth,requireAuth:false});
     assert.equal(result.admin_auth_copied,false);
+    assert.equal(result.ok,false);
+    assert.equal(result.sqlite_restored,true);
     fs.writeFileSync(auth,'synthetic');
+    await assert.rejects(()=>runRecoveryDrill({source,auth}),/authentication record is missing or invalid/);
     fs.writeFileSync(source,'not a SQLite database');
     await assert.rejects(()=>runRecoveryDrill({source,auth}));
   }finally{fs.rmSync(dir,{recursive:true,force:true});}

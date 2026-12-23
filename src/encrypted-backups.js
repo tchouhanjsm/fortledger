@@ -42,7 +42,7 @@ export function credentialCompanionPath(encryptedFile){
     throw new Error('Expected encrypted SQLite backup file');
   return encryptedFile.slice(0,-5)+'.flba';
 }
-export function verifyEncryptedCredentialCompanion(encryptedFile,passphrase){
+export function verifyEncryptedCredentialCompanion(encryptedFile,passphrase,{expectedOwner=null}={}){
   const candidate=credentialCompanionPath(encryptedFile);
   if(!fs.existsSync(candidate))return {present:false,verified:false};
   const raw=decryptBackupBytes(fs.readFileSync(candidate),passphrase);
@@ -50,7 +50,8 @@ export function verifyEncryptedCredentialCompanion(encryptedFile,passphrase){
   if(record?.version!==1||typeof record.salt!=='string'||!/^[a-f0-9]{32}$/.test(record.salt)||
      typeof record.hash!=='string'||!/^[a-f0-9]{128}$/.test(record.hash))
     throw new Error('Encrypted owner credential backup is invalid');
-  return {present:true,verified:true};
+  return {present:true,verified:true,...(expectedOwner?{matches_local:record.version===expectedOwner.version&&
+    record.salt===expectedOwner.salt&&record.hash===expectedOwner.hash}:{})};
 }
 export function decryptEncryptedCredentialCompanion(encryptedFile,targetAuth,passphrase){
   const companion=credentialCompanionPath(encryptedFile);

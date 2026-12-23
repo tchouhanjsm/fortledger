@@ -1,5 +1,5 @@
 # FortLedger operator rehearsal: READ-ONLY with respect to the live hotel.
-# Uses the authenticated .flbk artifact; the Node routine decrypts and restores
+# Requires the authenticated .flbk and matching owner credential companion; the Node routine decrypts and restores
 # only inside a disposable private scratch folder. No release certificate issued.
 [CmdletBinding()]
 param(
@@ -44,6 +44,6 @@ if ($LASTEXITCODE -ne 0) {
   throw 'Encrypted backup rehearsal FAILED. Do not restore or overwrite the live hotel database.'
 }
 Write-Host ''
-Write-Host 'PASS: isolated encrypted backup rehearsal only.' -ForegroundColor Green
+Write-Host 'PASS: isolated encrypted SQLite and owner credential artifact rehearsal only.' -ForegroundColor Green
 Write-Host 'NOT CERTIFIED: external-drive independence, replacement Windows machine, successful login, actual Epson paper, or GST issuance.' -ForegroundColor Yellow
 Write-Host 'Next: follow the documented replacement-device restoration and verify the original owner login.'

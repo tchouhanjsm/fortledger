@@ -8,12 +8,11 @@ if (-not (Test-Path -LiteralPath $Installer -PathType Leaf)) { throw 'Installer 
 $root=Join-Path $env:TEMP ('fortledger-install-smoke-'+[guid]::NewGuid().ToString('N'))
 $target=Join-Path $root 'InstalledApp'
 New-Item -ItemType Directory -Path $root -Force | Out-Null
-# A synthetic data marker demonstrates that uninstall never purges the separate
-# hotel profile folder. No SQLite booking, invoice or password is created here.
+# Reserve the path for a synthetic uninstall-retention marker. Create the
+# marker only after the atomic fresh owner setup, whose target must be empty.
 $profileData=Join-Path $env:LOCALAPPDATA 'FortLedger\data'
 New-Item -ItemType Directory -Path $profileData -Force | Out-Null
 $marker=Join-Path $profileData ('installer-ci-sentinel-'+[guid]::NewGuid().ToString('N')+'.txt')
-[IO.File]::WriteAllText($marker,'synthetic data separation sentinel')
 $createdSynthetic=$false
 $checkpointFolder=Join-Path $env:LOCALAPPDATA 'FortLedger\local-backups'
 $checkpointKey=Join-Path $env:LOCALAPPDATA 'FortLedger\local-backup-settings.json'
@@ -60,6 +59,7 @@ try{
   'synthetic-ci-only-owner-password-123' | & (Join-Path $target 'node.exe') (Join-Path $target 'src\\desktop-first-run.js')
   if ($LASTEXITCODE -ne 0) { throw 'Could not generate isolated synthetic hotel for upgrade guard test.' }
   $createdSynthetic=$true
+  [IO.File]::WriteAllText($marker,'synthetic data separation sentinel')
   $beforeDb=(Get-FileHash -LiteralPath $live -Algorithm SHA256).Hash
   $beforeAuth=(Get-FileHash -LiteralPath $ownerFile -Algorithm SHA256).Hash
   $upgrade=Start-Process -FilePath $Installer -ArgumentList ($argsToSetup + '/TASKS=startatlogin') -PassThru -Wait

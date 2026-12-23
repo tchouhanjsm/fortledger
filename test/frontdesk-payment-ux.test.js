@@ -16,16 +16,17 @@ test('received-payment form is accessible and requires amount and method',()=>{
 
 test('received-payment dialog uses same request ID when retrying uncertain writes',()=>{
   const js=read('app.js');
-  const begin=js.indexOf("$('#booking-payment-form').onsubmit=");
+  const begin=js.indexOf("async function paymentAction(values)");
   const end=js.indexOf('async function showPayments(b)',begin);
   assert.ok(begin>=0&&end>begin);
   const handler=js.slice(begin,end);
-  assert.match(handler,/form\.dataset\.pendingRequestId\|\|crypto\.randomUUID\(\)/);
-  assert.match(handler,/form\.dataset\.pendingRequestId=request_id/);
-  assert.match(handler,/JSON\.stringify\(\{amount,method,request_id\}\)/);
+  assert.match(handler,/localStorage\.getItem\(key\)/);
+  assert.match(handler,/request_id=retainOpaqueIntent\(key\)/);
+  assert.match(handler,/payments\/request\//);
+  assert.match(handler,/JSON\.stringify\(\{amount,method,request_id,/);
   assert.match(handler,/button\.disabled=true/);
   assert.match(handler,/if\(!can\('payments\.write'\)/);
-  assert.match(handler,/Review the ledger before retrying/);
+  assert.match(handler,/Check pending payment before retrying/);
   assert.match(handler,/catch\(error\)\{alert\('Payment recorded, but refresh failed/);
   assert.doesNotMatch(handler,/prompt\(/);
 });

@@ -44,25 +44,12 @@ namespace FortLedgerDesktop
         GC.KeepAlive(mutex);
       }
     }
+    // The installed host has its own strictly loopback HTTP listener even
+    // when staff LAN HTTPS is enabled. Never navigate or probe the host
+    // through the private HTTPS address; phones use the owner panel's URL.
     internal static string AppUrl()
     {
-      string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "FortLedger","lan-settings.json");
-      if(!File.Exists(path))return "http://127.0.0.1:3000/";
-      try
-      {
-        var cfg=new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(path));
-        string host=Convert.ToString(cfg["host"]);
-        IPAddress ip;
-        if(Convert.ToInt32(cfg["version"])!=1 || Convert.ToInt32(cfg["port"])!=3000 ||
-           !IPAddress.TryParse(host,out ip) || ip.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetwork)
-          return "http://127.0.0.1:3000/";
-        byte[] b=ip.GetAddressBytes();
-        bool local=(b[0]==10)||(b[0]==192&&b[1]==168)||
-          (b[0]==172&&b[1]>=16&&b[1]<=31);
-        return local?"https://"+host+":3000/":"http://127.0.0.1:3000/";
-      }
-      catch{return "http://127.0.0.1:3000/";}
+      return "http://127.0.0.1:3000/";
     }
     internal static void OpenApp()
     {
@@ -84,6 +71,10 @@ namespace FortLedgerDesktop
     private Process server;
     private int attempts;
     private bool stopping;
+    // Allowlisted reason/status codes are safe to copy to support. Never
+    // include process output, credentials, data paths, exception text or rows.
+    private string startupReason="STARTUP_PENDING";
+    private volatile string backupSettingsStatus="NOT_CHECKED";
 
     public DesktopContext()
     {
@@ -94,6 +85,7 @@ namespace FortLedgerDesktop
       tray.Text = "FortLedger — local hotel app";
       ContextMenuStrip menu = new ContextMenuStrip();
       menu.Items.Add("Open FortLedger", null, delegate { Program.OpenApp(); });
+      menu.Items.Add("Copy startup diagnostic", null, delegate { CopyStartupDiagnostic(); });
       menu.Items.Add("Configure encrypted backups (owner)", null, delegate { ConfigureBackups(); });
       menu.Items.Add("Hotel LAN HTTPS - phone access (owner/IT)", null, delegate { ConfigureStaffLan(); });
       menu.Items.Add("Return to this computer only (owner/IT)", null, delegate { DisableStaffLan(); });
@@ -113,19 +105,85 @@ namespace FortLedgerDesktop
       patchTimer.Tick += CheckCodeUpdate;
       patchTimer.Start();
       try { Launch(); }
-      catch (Exception ex)
+      catch
       {
-        MessageBox.Show("FortLedger could not start. Hotel records were not erased.\n\n" +
-          ex.Message + "\n\nAsk the owner to check this computer and the protected backups.",
-          "FortLedger startup blocked", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        ShowStartupProblem("FortLedger startup blocked");
         ExitThread();
       }
+    }
+
+    private string InstalledBuildSummary()
+    {
+      try
+      {
+        string file=Path.Combine(root,"installer-build.json");
+        if(new FileInfo(file).Length>4096)return "unknown";
+        var record=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(File.ReadAllText(file));
+        string sha=Convert.ToString(record["sha"]).ToLowerInvariant();
+        int build=Convert.ToInt32(record["build_number"]);
+        if(sha.Length!=40||build<1)return "unknown";
+        foreach(char c in sha)
+          if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return "unknown";
+        return build.ToString()+" ("+sha+")";
+      }
+      catch{return "unknown";}
+    }
+
+    private string StartupGuidance()
+    {
+      switch(startupReason)
+      {
+        case "SOURCE_UPDATE_CHECK": return "An interrupted source update or inaccessible recovery marker may need owner/IT review. Preserve recovery files.";
+        case "LIVE_PAIR_CHECK": return "The live database or original owner-password file is missing or inaccessible. Recover the original pair; do not initialize or reset.";
+        case "PORT_BUSY": return "Port 3000 is already used on this computer. Ask the owner/IT to identify and safely close the existing session; never force-close hotel transactions.";
+        case "OWNER_SETUP": return "New owner setup was cancelled or incomplete. Retry only when no existing hotel records or owner credential are present; otherwise recover the original pair.";
+        case "RUNTIME_CHECK": return "The bundled runtime or program files could not be opened. Ask the owner to verify the installed build; preserve hotel data.";
+        case "LAN_CONFIG": return "Private staff-LAN settings could not be read or validated. Ask the owner/IT to correct the configuration; do not bypass TLS checks.";
+        case "SERVER_START": return "The bundled server could not be started. Ask the owner/IT to verify the installed build and local Windows permissions.";
+        case "SERVER_EXITED": return "The server exited before local authentication was ready. Ask the owner/IT to check the original data pair, listener configuration and installed build.";
+        case "LOCAL_HEALTH_TIMEOUT": return "The local authenticated login endpoint is not ready yet. Leave FortLedger running while the owner/IT checks the host; do not force-close it.";
+        case "READY": return "The local authenticated login endpoint responded during startup. This is not a current liveness, backup, owner login or physical recovery test.";
+        default: return "Startup has not been confirmed. Ask the owner/IT to review the host and preserve existing records.";
+      }
+    }
+
+    private string StartupDiagnostic()
+    {
+      return "FortLedger startup diagnostic (read-only)\n"+
+        "Installed build: "+InstalledBuildSummary()+"\n"+
+        "Last startup state: "+startupReason+"\n"+
+        "Backup settings: "+backupSettingsStatus+" (not a recovery check)\n"+
+        StartupGuidance()+"\n"+
+        "No guest records or credentials are included. Do not erase hotel data or reset passwords.";
+    }
+
+    private void CopyStartupDiagnostic()
+    {
+      try
+      {
+        Clipboard.SetText(StartupDiagnostic());
+        MessageBox.Show("The safe startup diagnostic is copied. Share it with the owner/IT if needed.",
+          "FortLedger diagnostic",MessageBoxButtons.OK,MessageBoxIcon.Information);
+      }
+      catch
+      {
+        MessageBox.Show("Clipboard unavailable. The diagnostic is shown here only.\n\n"+StartupDiagnostic(),
+          "FortLedger diagnostic",MessageBoxButtons.OK,MessageBoxIcon.Information);
+      }
+    }
+
+    private void ShowStartupProblem(string title)
+    {
+      if(MessageBox.Show(StartupDiagnostic()+"\n\nCopy this diagnostic for the owner/IT?",title,
+        MessageBoxButtons.YesNo,MessageBoxIcon.Warning)==DialogResult.Yes)CopyStartupDiagnostic();
     }
 
     private void Launch()
     {
       // A cheap automatic check, before any Node source or ledger is opened.
       // An interrupted patch must not boot mixed application files.
+      startupReason="SOURCE_UPDATE_CHECK";
+      backupSettingsStatus="NOT_CHECKED";
       string pending=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "FortLedger","code-updates","source-update-pending.json");
       try
@@ -135,21 +193,28 @@ namespace FortLedgerDesktop
       }
       catch(FileNotFoundException) {}
       catch(DirectoryNotFoundException) {}
+      startupReason="LIVE_PAIR_CHECK";
       string db = Path.Combine(data, "fortledger.sqlite");
       string auth = Path.Combine(data, "admin-auth.json");
       bool hasDb = File.Exists(db), hasAuth = File.Exists(auth);
       if (hasDb != hasAuth)
         throw new InvalidOperationException("An existing database or owner-password file is missing. Do not initialize a replacement hotel ledger.");
       if (IsPortInUse())
+      {
+        startupReason="PORT_BUSY";
         throw new InvalidOperationException("Port 3000 is already used by another process. Finish the other FortLedger session before starting this one.");
-      if (!hasDb && !hasAuth) FirstRun();
+      }
+      if (!hasDb && !hasAuth) { startupReason="OWNER_SETUP"; FirstRun(); }
+      startupReason="RUNTIME_CHECK";
       var psi = BaseNode("src\\server.js");
       psi.EnvironmentVariables["FORTLEDGER_DESKTOP_INSTALLER"] = "1";
       psi.RedirectStandardInput = true;
       psi.RedirectStandardOutput = true;
       psi.EnvironmentVariables["FORTLEDGER_DESKTOP_UPDATE_HOST"] = "1";
       ReadBackups(psi);
+      startupReason="LAN_CONFIG";
       ReadLan(psi);
+      startupReason="SERVER_START";
       server = Process.Start(psi);
       if (server == null) throw new InvalidOperationException("The local Node runtime could not start.");
       pendingPatchSha=null;
@@ -352,6 +417,7 @@ namespace FortLedgerDesktop
           if (passphrase.Length<16) throw new InvalidOperationException();
           psi.EnvironmentVariables["FORTLEDGER_BACKUP_DIR"] = Path.GetFullPath(directory);
           psi.EnvironmentVariables["FORTLEDGER_BACKUP_PASSPHRASE"] = passphrase;
+          backupSettingsStatus="EXTERNAL_SETTINGS_LOADED";
           passphrase=null;
         }
         finally { Array.Clear(clear,0,clear.Length); }
@@ -361,12 +427,13 @@ namespace FortLedgerDesktop
         // Disconnected external storage must not stop hotel work. Preserve its
         // settings and key; retry external storage next time the app starts.
         TryEmergencyLocalBackup(psi);
+        if(backupSettingsStatus=="LOCAL_SETTINGS_LOADED")backupSettingsStatus="EXTERNAL_UNAVAILABLE_LOCAL_SETTINGS_LOADED";
       }
     }
 
     private void TryEmergencyLocalBackup(ProcessStartInfo psi)
     {
-      try { ConfigureEmergencyLocalBackup(psi); }
+      try { ConfigureEmergencyLocalBackup(psi); backupSettingsStatus="LOCAL_SETTINGS_LOADED"; }
       catch
       {
         // Never replace an unreadable key. The app can still serve the ledger,
@@ -374,6 +441,7 @@ namespace FortLedgerDesktop
         psi.EnvironmentVariables.Remove("FORTLEDGER_BACKUP_DIR");
         psi.EnvironmentVariables.Remove("FORTLEDGER_BACKUP_PASSPHRASE");
         psi.EnvironmentVariables.Remove("FORTLEDGER_BACKUP_LOCAL_ONLY");
+        backupSettingsStatus="UNAVAILABLE";
       }
     }
 
@@ -397,9 +465,21 @@ namespace FortLedgerDesktop
       {
         HttpWebRequest req=(HttpWebRequest)WebRequest.Create(Program.AppUrl()+"api/auth/status");
         req.Timeout=750;
+        req.ReadWriteTimeout=750;
         req.Proxy=null;
+        req.AllowAutoRedirect=false; // readiness must be the local endpoint
         using(HttpWebResponse response=(HttpWebResponse)req.GetResponse())
-          return response.StatusCode==HttpStatusCode.OK;
+        {
+          if(response.StatusCode!=HttpStatusCode.OK)return false;
+          using(StreamReader reader=new StreamReader(response.GetResponseStream()))
+          {
+            char[] status=new char[2049];
+            int length=reader.ReadBlock(status,0,status.Length);
+            if(length>=status.Length)return false;
+            var record=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(new String(status,0,length));
+            return record.ContainsKey("enabled")&&record["enabled"] is bool&&(bool)record["enabled"];
+          }
+        }
       }
       catch { return false; }
     }
@@ -410,20 +490,21 @@ namespace FortLedgerDesktop
       if (server==null || server.HasExited)
       {
         startTimer.Stop();
-        MessageBox.Show("FortLedger server did not start. Existing hotel records were not deleted. Ask the owner to run diagnostics.",
-          "FortLedger",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+        startupReason="SERVER_EXITED";
+        ShowStartupProblem("FortLedger server did not start");
         return;
       }
       if (Healthy())
       {
         startTimer.Stop();
+        startupReason="READY";
         Program.OpenApp();
       }
       else if (attempts>=80)
       {
         startTimer.Stop();
-        MessageBox.Show("FortLedger is still starting. Use Open FortLedger from the system tray after it becomes available.",
-          "FortLedger",MessageBoxButtons.OK,MessageBoxIcon.Information);
+        startupReason="LOCAL_HEALTH_TIMEOUT";
+        ShowStartupProblem("FortLedger is still starting");
       }
     }
 
@@ -547,11 +628,9 @@ namespace FortLedgerDesktop
           ExitThread();return;
         }
         try{ Launch(); }
-        catch(Exception ex)
+        catch
         {
-          MessageBox.Show("FortLedger did not restart safely: "+ex.Message+
-            ". Hotel records have not been erased. Do not reinstall or reset the data.",
-            "FortLedger restart blocked",MessageBoxButtons.OK,MessageBoxIcon.Error);
+          ShowStartupProblem("FortLedger restart blocked");
           ExitThread();return;
         }
         if(result!=0)

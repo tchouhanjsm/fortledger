@@ -45,6 +45,7 @@ export function requiredPermission(method,path){
   if(path==='/finance/closing/review')return method==='POST'?'finance.write':null;
   if(path==='/finance/expenses')return method==='GET'?'finance.read':
     method==='POST'?'finance.write':null;
+  if(/^\/finance\/expenses\/request\/[A-Za-z0-9_-]+$/.test(path))return method==='GET'?'finance.write':null;
   if(path.startsWith('/finance/'))return method==='GET'?'finance.read':null;
   if(path==='/backup')return 'settings.admin';
   if(path.startsWith('/settings/')){
@@ -141,6 +142,7 @@ export function requiredPermission(method,path){
     return method==='GET'?'invoices.read':'invoices.write';
   if(/^\/bookings\/\d+\/operational-notes$/.test(path))
     return method==='PATCH'?'bookings.write':null;
+  if(/^\/bookings\/\d+\/payments\/request\/[A-Za-z0-9_-]+$/.test(path))return method==='GET'?'payments.write':null;
   if(path.startsWith('/bookings/')){
     if(/\/payments\/\d+\/refunds$/.test(path)||/\/refunds$/.test(path))
       return method==='GET'?'bookings.read':'refunds.write';
