@@ -59,8 +59,8 @@ $settingsFile=Get-FortLedgerBackupSettingsFile
 if (-not (Test-Path -LiteralPath $settingsFile -PathType Leaf) -and
     -not $env:FORTLEDGER_BACKUP_DIR) {
   Write-Host 'Protected backups are needed for safe upgrades and recovery.' -ForegroundColor Yellow
-  $setupBackup=(Read-Host 'Configure a separate encrypted backup drive now? [Y/n]').Trim()
-  if ($setupBackup -notmatch '^[Nn]') {
+  $setupBackup=(Read-Host 'Optional: configure a DIFFERENT drive or network share now? Press Enter to set it up later [y/N]').Trim()
+  if ($setupBackup -match '^(y|yes)$') {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'windows-configure-backups.ps1')
     if ($LASTEXITCODE -ne 0) {
       Write-Warning 'Backup configuration was not completed. Windows Update Center will remain blocked.'

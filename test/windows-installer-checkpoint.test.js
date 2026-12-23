@@ -1,3 +1,4 @@
+import {execFileSync} from 'node:child_process';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -30,8 +31,13 @@ test('automatic installer checkpoint contains current WAL-backed records and exa
   assert.deepEqual(fs.readFileSync(auth),before);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM bookings').get().n,1);
   assert.equal(fs.readdirSync(folder).filter(n=>n.endsWith('.flbk')).length,1);
+  const confirmation=execFileSync(process.execPath,['scripts/windows-installer-checkpoint.mjs',live,folder],
+    {encoding:'utf8',env:{...process.env,FORTLEDGER_BACKUP_PASSPHRASE:secret}});
+  assert.match(confirmation,/^PASS: fresh paired encrypted installer checkpoint authenticated and SQLite restore verified\./);
+  assert.ok(fs.readFileSync('scripts/windows-installer-guard.ps1','utf8').includes(confirmation.trim()));
+  assert.equal(fs.readdirSync(folder).filter(n=>n.endsWith('.flba')).length,2);
   fs.writeFileSync(auth,'broken');
   await assert.rejects(prepareInstallerCheckpoint({live,folder,secret}));
-  assert.equal(fs.readdirSync(folder).filter(n=>n.endsWith('.flbk')).length,1);
+  assert.equal(fs.readdirSync(folder).filter(n=>n.endsWith('.flbk')).length,2);
  }finally{db?.close();fs.rmSync(root,{recursive:true,force:true});}
 });

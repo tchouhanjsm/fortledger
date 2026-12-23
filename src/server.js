@@ -52,7 +52,7 @@ import { NET_PAYMENTS_SQL, paymentHistory,recordRefund } from './payment-ledger.
 import {createStaff,listStaff,updateStaff,updateOwnProfile} from './staff.js';
 import {ROLE_PERMISSIONS} from './access.js';
 import {transitionBooking,assertBookingEditAllowed} from './booking-transitions.js';
-import {dailyCollections} from './daily-collections.js';
+import {dailyCollections,dailyCashbook} from './daily-collections.js';
 import {restaurantReconciliation} from './restaurant-reconciliation.js';
 import {recordExpense,listExpenses} from './expenses.js';
 import {listHousekeeping,markRoomState} from './housekeeping.js';
@@ -340,6 +340,9 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
       const saved=recordExpense(db,req.body,req.actor);
       res.status(saved.already_recorded?200:201).json(saved);
     }catch(error){next(error);}
+  });
+  app.get('/api/finance/cashbook',(req,res,next)=>{
+    try{res.json(dailyCashbook(db,req.query.date));}catch(error){next(error);}
   });
   app.get('/api/finance/daily',(req,res,next)=>{
     try{res.json(dailyCollections(db,req.query.date));}

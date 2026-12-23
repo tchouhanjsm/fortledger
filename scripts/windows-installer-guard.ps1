@@ -106,6 +106,9 @@ try {
     if ($LASTEXITCODE -ne 0) {
       throw ('Automatic encrypted checkpoint failed. No program files were replaced. '+($output -join ' '))
     }
+    if ($output -notcontains 'PASS: fresh paired encrypted installer checkpoint authenticated and SQLite restore verified.') {
+      throw 'The backup helper did not confirm a verified restore. Keep your hotel data and keys. Retry with a complete installer.'
+    }
     # Separate-drive disaster recovery is still recommended, not a routine
     # same-PC installer prerequisite. The fresh paired restore above is mandatory.
   }

@@ -1,5 +1,7 @@
 # FortLedger
 
+[Project guide and acceptance tests](docs/SIMPLE_DESK.md)
+
 **Local-first hotel and restaurant management for Garh Jaisal (seven physical rooms).**
 
 **Release status: ACTIVE ALPHA — NOT RELEASED.** Designed to run on the hotel Mac with Node.js 22+, Express, SQLite, a built-in browser interface and no paid cloud dependency. Never put genuine guest/financial data into a new installation until device, security, financial and restore acceptance is signed off. This repository does **not** store your runtime database, hotel passwords, signed invoices or actual backups.

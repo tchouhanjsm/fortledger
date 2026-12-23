@@ -4,7 +4,7 @@ import {openDatabase} from '../src/database.js';
 import {createApp} from '../src/server.js';
 import {createPasswordRecord} from '../src/auth.js';
 import {createStaff} from '../src/staff.js';
-import {dailyCollections} from '../src/daily-collections.js';
+import {dailyCollections,dailyCashbook} from '../src/daily-collections.js';
 
 test('collections group source and method by India business day without double-counting room bills',()=>{
   const db=openDatabase(':memory:');
@@ -25,6 +25,12 @@ test('collections group source and method by India business day without double-c
     db.prepare(`INSERT INTO restaurant_bills(payment_method,booking_id,items_snapshot,total_paise,tax_paise)
       VALUES('room',?,'[]',40000,0)`).run(id);
     const report=dailyCollections(db,'2026-12-02');
+    const rows=dailyCashbook(db,'2026-12-02');
+    assert.equal(rows.length,5);
+    assert.equal(rows[0].kind,'Restaurant settlement');
+    assert.equal(rows.reduce((sum,row)=>sum+row.signed_paise,0),report.net_cash_movement_paise);
+    assert.equal(dailyCashbook(db,'2026-12-01').length,0);
+    assert.throws(()=>dailyCashbook(db,'2026-02-31'),/valid YYYY-MM-DD/);
     assert.equal(report.business_date,'2026-12-02');
     assert.equal(report.timezone,'Asia/Kolkata');
     assert.equal(report.hotel_received_paise,101000);
@@ -60,6 +66,10 @@ test('only owner or manager can see financial reconciliation',async()=>{
     assert.equal((await fetch(endpoint,{headers:{Cookie:cashier}})).status,403);
     const manager=await login('manager1','synthetic-manager-pass-123');
     assert.equal((await fetch(endpoint,{headers:{Cookie:manager}})).status,200);
+    const book=base+'/api/finance/cashbook?date=2026-12-02';
+    assert.equal((await fetch(book)).status,401);
+    assert.equal((await fetch(book,{headers:{Cookie:cashier}})).status,403);
+    assert.equal((await fetch(book,{headers:{Cookie:manager}})).status,200);
     const owner=await login('owner',password);
     assert.equal((await fetch(endpoint,{headers:{Cookie:owner}})).status,200);
   }finally{await new Promise(resolve=>server.close(resolve));db.close();}

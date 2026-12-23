@@ -1,5 +1,12 @@
 # FortLedger Windows desktop installer — owner and staff guide
 
+### Use FortLedger from the browser
+
+On the host PC, select **Open FortLedger in my browser when I sign in to Windows** during setup for automatic startup. Leave it unchecked for manual launch. Use the same Windows account each day. The tray icon runs the local server. Closing the browser tab leaves it running. Reopen from the tray or bookmark the dashboard at http://127.0.0.1:3000/#dashboard for default local mode. Use the configured HTTPS address for staff LAN mode.
+
+The desktop installer prepares its own local checkpoint for an existing ledger. There is no need to select a backup folder during this step. The separate source installation script now defaults to postponing external drive setup when you press Enter. A folder on C: does not protect against losing C:. Configure independent recovery before live use.
+
+
 **Status: unsigned alpha / physical Windows acceptance pending.** This is a separate distribution channel from the developer Git checkout. The installer does **not** require Git, Node.js, npm, PowerShell commands or a development terminal on the receptionist's computer.
 
 ## Staff workflow

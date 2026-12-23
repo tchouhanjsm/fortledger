@@ -17,6 +17,48 @@
       <p id="home-guidance">Your daily work at Garh Jaisal, without unnecessary clicks.</p></div>
     <a class="primary" id="home-primary" href="#bookings">New booking</a>
   </div>
+  <div id="desk-actions" role="group" aria-label="Daily tasks"></div>
+  <section id="home-collections" class="home-collections" hidden>
+    <div><span class="eyebrow">CASH DRAWER · TODAY</span><strong id="home-cash-change">—</strong>
+      <p>Change after cash refunds and expenses, excluding opening cash.</p></div>
+    <div><span class="eyebrow">COLLECTIONS AFTER REFUNDS · ALL METHODS</span>
+      <strong id="home-collections-net">—</strong><span id="home-collections-note"></span></div>
+  </section>
+  <details id="home-cashbook" class="panel" hidden>
+    <summary>Cashbook · money in and out</summary>
+    <div class="cashbook-filters">
+      <label>Business date<input type="date" id="cashbook-date"></label>
+      <label>Payment method<select id="cashbook-method">
+        <option value="">All methods</option><option value="cash">Cash</option>
+        <option value="upi">UPI</option><option value="bank">Bank</option>
+        <option value="card">Card</option><option value="unrecorded">Unrecorded</option>
+      </select></label>
+      <button type="button" class="secondary" id="cashbook-refresh">Refresh register</button>
+    </div>
+    <p id="cashbook-status" role="status"></p>
+    <div id="cashbook-rows"></div>
+  </details>
+  <details id="home-expenses" class="panel" hidden>
+    <summary>Pay money &amp; reprint vouchers</summary>
+    <p class="muted">Enter payments already made. Check the date and amount before saving.</p>
+    <form id="expense-form" class="staff-create">
+      <label>Business date<input name="business_date" type="date" required></label>
+      <label>Category<select name="category">
+        <option value="supplies">Supplies</option><option value="housekeeping">Housekeeping</option>
+        <option value="maintenance">Maintenance</option><option value="utilities">Utilities</option>
+        <option value="transport">Transport</option><option value="staff">Staff expenses</option>
+        <option value="other">Other</option>
+      </select></label>
+      <label>Amount (₹)<input id="expense-amount" name="amount" type="number" min="0.01" step="0.01" required></label>
+      <label>Payment method<select name="method"><option value="cash">Cash</option>
+        <option value="upi">UPI</option><option value="card">Card</option>
+        <option value="bank">Bank transfer</option></select></label>
+      <label>Payee<input name="payee" maxlength="120" placeholder="Optional"></label>
+      <label>Note<input name="note" maxlength="300" placeholder="Optional receipt / reason"></label>
+      <button type="submit" class="primary">Save expense</button>
+    </form>
+    <p id="expense-message" role="status"></p><div id="expense-list"></div>
+  </details>
   <div id="home-kpis" class="home-kpis"></div>
   <section id="today-attention" class="today-attention" aria-labelledby="today-attention-heading" hidden>
     <div class="panel-head"><div><h3 id="today-attention-heading">Needs attention</h3>
@@ -42,32 +84,6 @@
     <div id="room-performance-kpis" class="home-kpis"></div>
     <p id="room-performance-status" class="muted" role="status"></p>
   </section>
-  <section id="home-collections" class="home-collections" hidden>
-    <div><span class="eyebrow">FINANCIAL CHECK</span><h3>Today's recorded collections <small>(India time)</small></h3>
-      <p>Money received, less recorded refunds. Not a GST revenue statement or bank-confirmed closing.</p></div>
-    <div><strong id="home-collections-net">—</strong><span id="home-collections-note"></span></div>
-  </section>
-  <details id="home-expenses" class="panel" hidden>
-    <summary>Record an expense / today's expenses</summary>
-    <p class="muted">Record actual outflows for the chosen business date. No expense editing or deletion; corrections require a reviewed reversal workflow.</p>
-    <form id="expense-form" class="staff-create">
-      <label>Business date<input name="business_date" type="date" required></label>
-      <label>Category<select name="category">
-        <option value="supplies">Supplies</option><option value="housekeeping">Housekeeping</option>
-        <option value="maintenance">Maintenance</option><option value="utilities">Utilities</option>
-        <option value="transport">Transport</option><option value="staff">Staff expenses</option>
-        <option value="other">Other</option>
-      </select></label>
-      <label>Amount (₹)<input name="amount" type="number" min="0.01" step="0.01" required></label>
-      <label>Payment method<select name="method"><option value="cash">Cash</option>
-        <option value="upi">UPI</option><option value="card">Card</option>
-        <option value="bank">Bank transfer</option></select></label>
-      <label>Payee<input name="payee" maxlength="120" placeholder="Optional"></label>
-      <label>Note<input name="note" maxlength="300" placeholder="Optional receipt / reason"></label>
-      <button type="submit" class="primary">Save expense</button>
-    </form>
-    <p id="expense-message" role="status"></p><div id="expense-list"></div>
-  </details>
   <details id="home-closing" class="panel" hidden>
     <summary>End-of-day cash closing</summary>
     <p class="muted">Count physical cash, compare it with recorded cash activity and sign off discrepancies. UPI/card/bank must still be verified externally.</p>
@@ -750,4 +766,5 @@
   <a href="#business-settings" data-view="business-settings">Hotel settings</a>
   <a href="#profile" data-view="profile">My profile & staff</a>
 </div>
-<script type="module" src="/app.js"></script></body></html>
+<script type="module" src="/app.js"></script><article id="payment-voucher" aria-label="Payment voucher"></article>
+</body></html>

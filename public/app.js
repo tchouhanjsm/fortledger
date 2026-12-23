@@ -781,8 +781,37 @@ function renderTodayAttention(today){
     items.append(warning);
   }
 }
+function renderDeskActions(){
+  const actions=$('#desk-actions');
+  actions.replaceChildren();
+  function action(id,title,hint,run){
+    const button=label('button',undefined,'desk-task');
+    button.type='button';button.id=id;
+    button.append(label('strong',title),label('small',hint));
+    button.onclick=run;actions.append(button);
+  }
+  if(can('payments.write')&&canVisitView('bookings'))
+    action('desk-receive','Receive money','Choose an outstanding stay',()=>openFilteredBookingQueue('outstanding'));
+  if(can('finance.write'))action('desk-pay','Pay money','Record an expense or print a voucher',()=>{
+    const panel=$('#home-expenses');
+    panel.open=true;
+    $('#expense-amount').focus({preventScroll:true});
+    panel.scrollIntoView({block:'start'});
+  });
+  if(can('invoices.write')&&canVisitView('invoices'))
+    action('desk-invoice','Create proforma','Existing or new reservation',()=>
+      workspaceNavigator.navigate('invoices','invoice-booking-select'));
+  if(canVisitView('restaurant'))action('desk-food','Restaurant bill','Open the current order',()=>{
+    $('#restaurant-jump-new').click();
+    workspaceNavigator.navigate('restaurant','menu-search');
+  });
+  else if(canVisitView('restaurant-admin'))
+    action('desk-food','Restaurant bills','Review saved bills',()=>
+      workspaceNavigator.navigate('restaurant-admin','restaurant-history-search'));
+}
 function renderDashboard(){
   if(!currentUser)return;
+  renderDeskActions();
   const firstName=currentUser.display_name.split(/\s+/)[0];
   const hour=new Date().getHours();
   const greeting=hour<12?'Good morning':hour<17?'Good afternoon':'Good evening';
@@ -976,7 +1005,46 @@ async function renderRoomPerformance(){
 $('#room-performance-form').onsubmit=async event=>{
   event.preventDefault();await renderRoomPerformance();
 };
+let cashbookRevision=0;
+async function renderCashbook(){
+  const revision=++cashbookRevision;
+  const list=$('#cashbook-rows'),status=$('#cashbook-status');
+  list.replaceChildren();status.textContent='';
+  if(!can('finance.read')||!$('#home-cashbook').open)return;
+  const date=$('#cashbook-date').value,method=$('#cashbook-method').value;
+  if(!date){status.textContent='Choose a business date.';return;}
+  status.textContent='Loading register…';
+  try{
+    const entries=await api('/api/finance/cashbook?date='+encodeURIComponent(date));
+    if(revision!==cashbookRevision)return;
+    const rows=document.createDocumentFragment();
+    let received=0,paid=0;
+    for(const item of entries){
+      if(method&&method!==item.method)continue;
+      const amount=item.signed_paise;
+      if(amount<0)paid-=amount;else received+=amount;
+      if(!Number.isSafeInteger(received)||!Number.isSafeInteger(paid))
+        throw new Error('Register total exceeds the supported range.');
+      const row=label('div',undefined,'cashbook-row');
+      const ref=item.kind==='Expense'?voucherNumber({business_date:date,id:item.source_id}):'#'+item.source_id;
+      row.append(label('span',[item.kind+' '+ref,item.party,item.method.toUpperCase()].filter(Boolean).join(' · ')),
+        label('strong',(amount>0?'+':'')+money(amount),amount<0?'outflow':'inflow'));
+      rows.append(row);
+    }
+    status.textContent=rows.childElementCount?
+      'In '+money(received)+' · Out '+money(paid)+' · Change '+money(received-paid):
+      'No entries for this date and method.';
+    list.append(rows);
+  }catch(error){if(revision===cashbookRevision)status.textContent=error.message;}
+}
+$('#home-cashbook').ontoggle=renderCashbook;
+$('#cashbook-date').onchange=renderCashbook;
+$('#cashbook-method').onchange=renderCashbook;
+$('#cashbook-refresh').onclick=renderCashbook;
 async function renderCollections(){
+  $('#home-cashbook').hidden=!can('finance.read');
+  if(!$('#cashbook-date').value)$('#cashbook-date').value=hotelToday();
+  if($('#home-cashbook').open)void renderCashbook();
   const panel=$('#home-collections');
   $('#home-expenses').hidden=!can('finance.write');
   $('#home-closing').hidden=!can('finance.write');
@@ -992,25 +1060,61 @@ async function renderCollections(){
   if(!closingDate.value)closingDate.value=today;
   try{
     const report=await api('/api/finance/daily?date='+today);
+    const preview=prepareDailyClosing(report);
+    $('#home-cash-change').textContent=money(preview.cash_net_movement_paise);
     $('#home-collections-net').textContent=money(report.net_collections_paise);
     $('#home-collections-note').textContent='Expenses paid '+money(report.expenses_paid_paise)+
-      ' · Cash movement '+money(report.net_cash_movement_paise)+
+      ' · Net across all methods '+money(report.net_cash_movement_paise)+
       ' · Hotel '+money(report.hotel_received_paise)+
       ' · Restaurant '+money(report.restaurant_received_paise)+
       ' · Refunds '+money(report.refunds_recorded_paise)+
       (report.unrecorded_method_paise>0?' · METHOD REVIEW '+money(report.unrecorded_method_paise):'');
   }catch(error){
+    $('#home-cash-change').textContent='—';
     $('#home-collections-net').textContent='Not available';
     $('#home-collections-note').textContent=error.message;
   }
 }
+function voucherNumber(entry){
+  return 'PV-'+entry.business_date.slice(0,4)+'-'+String(entry.id).padStart(4,'0');
+}
+function voucherButton(entry){
+  const button=label('button','Print '+voucherNumber(entry),'secondary voucher-print');
+  button.type='button';
+  button.onclick=()=>{
+    if(!can('finance.read'))return;
+    const sheet=$('#payment-voucher');
+    sheet.replaceChildren(label('strong','Garh Jaisal Haveli'),
+      label('h1',entry.method==='cash'?'Cash payment voucher':'Payment voucher'));
+    const fields=label('dl');
+    for(const [name,value] of [
+      ['Voucher',voucherNumber(entry)],['Date',entry.business_date],
+      ['Paid to',entry.payee||'______________________'],['Amount',money(entry.amount_paise)],
+      ['Method',entry.method.toUpperCase()],['Category',entry.category],
+      ['Purpose',entry.note||'—'],['Recorded by',entry.actor_username]
+    ])fields.append(label('dt',name),label('dd',value));
+    const signatures=label('footer');
+    for(const name of ['Prepared by','Authorised by','Received by'])signatures.append(label('span',name));
+    sheet.append(fields,signatures);
+    document.body.classList.add('printing-voucher');
+    window.print();
+  };
+  return button;
+}
+window.addEventListener('afterprint',()=>{
+  document.body.classList.remove('printing-voucher');
+  $('#payment-voucher').replaceChildren();
+});
+let expenseListRequest=0;
 async function renderExpenseList(){
+  const request=++expenseListRequest;
   if(!can('finance.read'))return;
   const date=$('#expense-form').elements.namedItem('business_date').value;
-  if(!date)return;
   const list=$('#expense-list');list.replaceChildren();
+  if(!date)return;
   try{
     const entries=await api('/api/finance/expenses?date='+encodeURIComponent(date));
+    if(request!==expenseListRequest)return;
     if(!entries.length){list.append(label('p','No expenses for this business date.','muted'));return;}
     for(const entry of entries){
       const row=label('div',undefined,'expense-entry');
@@ -1018,9 +1122,9 @@ async function renderExpenseList(){
       const detail=label('div',undefined,'expense-entry-details');
       detail.append(label('span',entry.category+' · '+entry.method),
         label('small',['Payee: '+(entry.payee||'not recorded'),'Recorded by: '+entry.actor_username].join(' · ')));
-      row.append(detail);list.append(row);
+      row.append(detail,voucherButton(entry));list.append(row);
     }
-  }catch(error){list.append(label('p','Expense history unavailable: '+error.message,'muted'));}
+  }catch(error){if(request!==expenseListRequest)return;list.append(label('p','Expense history unavailable: '+error.message,'muted'));}
 }
 $('#expense-form').onsubmit=async event=>{
   event.preventDefault();
@@ -1030,19 +1134,20 @@ $('#expense-form').onsubmit=async event=>{
   form.dataset.pendingRequestId=request_id;
   button.disabled=true;message.textContent='';
   try{
-    await api('/api/finance/expenses',{method:'POST',body:JSON.stringify({...values,request_id})});
+    const saved=await api('/api/finance/expenses',{method:'POST',body:JSON.stringify({...values,request_id})});
     delete form.dataset.pendingRequestId;
     form.elements.namedItem('amount').value='';
     form.elements.namedItem('payee').value='';
     form.elements.namedItem('note').value='';
-    message.textContent='Expense saved. No duplicate entry will be created on request retry.';
-    await renderCollections();
-  await renderRoomPerformance();
-    await renderExpenseList();
+    message.replaceChildren('Expense saved. ',voucherButton(saved));
+    await Promise.all([renderCollections(),renderExpenseList(),renderDailyClose()]);
   }catch(error){message.textContent=error.message;}
   finally{button.disabled=false;}
 };
-$('#expense-form').oninput=()=>{delete $('#expense-form').dataset.pendingRequestId;};
+$('#expense-form').oninput=()=>{
+  delete $('#expense-form').dataset.pendingRequestId;
+  $('#expense-message').replaceChildren();
+};
 $('#expense-form').elements.namedItem('business_date').onchange=renderExpenseList;
 let closingPreparationRevision=0;
 async function renderDailyClosePreparation(){
@@ -1080,7 +1185,7 @@ async function renderDailyClosePreparation(){
     table.append(body);area.append(table);
     area.append(label('p','Total recorded receipts: '+money(report.net_collections_paise)+
       ' · Recorded expenses: '+money(report.expenses_paid_paise)+
-      ' · Net cash movement: '+money(report.net_cash_movement_paise),'muted'));
+      ' · Net across all methods: '+money(report.net_cash_movement_paise),'muted'));
     area.append(label('p','Cash method movement after recorded expenses: '+
       money(preview.cash_net_movement_paise)+
       ' (opening float and physical counted cash are not included).','muted'));
