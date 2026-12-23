@@ -51,6 +51,7 @@ test('owner can create staff; cashier cannot see bookings or backups and revocat
     assert.equal((await request('/api/restaurant/checked-in','GET',undefined,session.cookie)).status,200);
     assert.equal((await request('/api/bookings','GET',undefined,session.cookie)).status,403);
     assert.equal((await request('/api/invoices','GET',undefined,session.cookie)).status,403);
+    assert.equal((await request('/api/invoices/direct/pdf','POST',{},session.cookie)).status,403);
     assert.equal((await request('/api/backup','GET',undefined,session.cookie)).status,403);
     assert.equal((await request('/api/settings/business','GET',undefined,session.cookie)).status,403);
     assert.equal((await request('/api/staff','GET',undefined,session.cookie)).status,403);

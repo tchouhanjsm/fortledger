@@ -42,7 +42,7 @@ export function streamProformaPdf(snapshot,response,logo=null){
   }
   const titleX=logo?.data?118:LEFT+13;
   safeLine(pdf,(business.hotel_name||'Garh Jaisal').toUpperCase(),titleX,37,285,{size:20,maxHeight:32,bold:true});
-  safeLine(pdf,'PROFORMA  /  RESERVATION SUMMARY',titleX,67,280,{size:8.4,maxHeight:15,color:MUTED});
+  safeLine(pdf,snapshot.kind==='direct'?'PROFORMA  /  PAYMENT REQUEST':'PROFORMA  /  RESERVATION SUMMARY',titleX,67,280,{size:8.4,maxHeight:15,color:MUTED});
   safeLine(pdf,snapshot.number,362,41,190,{size:11.5,maxHeight:18,bold:true});
   pdf.fillColor(MUTED).font('Helvetica').fontSize(8.5)
     .text('Issued '+snapshot.issued_on,362,62,{width:190,align:'right',lineBreak:false});
@@ -96,7 +96,7 @@ export function streamProformaPdf(snapshot,response,logo=null){
     ['Taxable amount',snapshot.taxable_paise],
     ['GST (illustrative 5%)',snapshot.gst_paise],
     ['Total including GST',snapshot.total_paise],
-    ['Advance received',snapshot.paid_paise],
+    [snapshot.kind==='direct'?'Advance stated':'Advance received',snapshot.paid_paise],
     ['Balance due',snapshot.due_paise]
   ];
   for(const [label,value] of rows){
@@ -136,6 +136,6 @@ export function streamProformaPdf(snapshot,response,logo=null){
   // Fixed footer uses the page on which the terms finish, not a new page.
   thinRule(pdf,792);
   pdf.fillColor(MUTED).font('Helvetica').fontSize(8)
-    .text('PROFORMA ONLY   |   NOT A GST TAX INVOICE',LEFT,802,{width:WIDTH,align:'center',lineBreak:false});
+    .text(snapshot.kind==='direct'?'PROFORMA ONLY   |   NOT A BOOKING CONFIRMATION, RECEIPT OR GST TAX INVOICE':'PROFORMA ONLY   |   NOT A GST TAX INVOICE',LEFT,802,{width:WIDTH,align:'center',lineBreak:false});
   pdf.end();
 }

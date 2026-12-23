@@ -66,3 +66,23 @@ test('standard proforma PDF fits on one A4 page including full unchanged terms',
   assert.equal(count,1,'Ordinary proformas must print on one A4 page, including terms');
   assert.ok(pdf.includes('/MediaBox [0 0 595.28 841.89]')||pdf.includes('/MediaBox [0 0 595'), 'A4 dimensions preserved');
 }));
+
+test('direct PDF does not reserve inventory, collect an advance or use a booking invoice number',()=>fixture(async({base,db,json})=>{
+  const endpoint='/api/invoices/direct/pdf';
+  const input={guest_name:'Group',checkin:'2027-12-01',checkout:'2027-12-03',advance:'4500',
+    lines:[{description:'Heritage CP',rate:'4500.50',nights:2,rooms:1}]};
+  for(const change of [{checkout:input.checkin},{checkout:'2027-02-30'},{advance:'9001.01'},
+    {advance:'-1'},{lines:[]},{lines:[{...input.lines[0],nights:3}]}]){
+    assert.equal((await json(endpoint,'POST',{...input,...change})).status,400);
+  }
+  for(let attempt=0;attempt<2;attempt++){
+    const result=await fetch(base+endpoint,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(input)});
+    assert.equal(result.status,200);
+    assert.match(result.headers.get('content-disposition'),/PF-\d{8}-[A-F0-9]{10}-proforma.pdf/);
+    assert.equal(Buffer.from(await result.arrayBuffer()).subarray(0,5).toString(),'%PDF-');
+  }
+  for(const table of ['bookings','payments','invoices'])
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM '+table).get().n,0);
+  assert.equal(db.prepare('SELECT last_number FROM invoice_sequence').get().last_number,0);
+}));
