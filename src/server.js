@@ -39,7 +39,7 @@ import {configuredLanPrinter,saveLanPrinterSettings,printerDiagnosticRequest,
 import {runPrinterSelfTest} from './epson-diagnostic-slip.js';
 import { openDatabase, assertAvailability } from './database.js';
 import { bookingTotals, nightsBetween, toPaise } from './finance.js';
-import { createProforma,getInvoice,listInvoices } from './invoices.js';
+import { directProforma,createProforma,getInvoice,listInvoices } from './invoices.js';
 import { streamProformaPdf } from './invoice-pdf.js';
 import { getBusinessSettings,updateBusinessSettings } from './business-settings.js';
 import {importMenuCsv,planMenuImport,listMenu,listMenuForManagement,setMenuItemAvailability,updateMenuItemPrice,createRestaurantBill,restaurantBillRequest,listRestaurantBills,linkManualRoomCharge} from './restaurant.js';
@@ -665,6 +665,12 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
     }catch(error){next(error);}
   });
   app.get('/api/invoices',(_req,res)=>res.json(listInvoices(db)));
+  app.post('/api/invoices/direct/pdf',(req,res,next)=>{
+    try{
+      const snapshot=directProforma(db,req.body);
+      streamProformaPdf(snapshot,res,getLogoAsset(db,snapshot.logo_asset_id));
+    }catch(error){next(error);}
+  });
   app.post('/api/bookings/:id/proforma',(req,res,next)=>{
     try{
       const invoice=createProforma(db,Number(req.params.id),req.body);

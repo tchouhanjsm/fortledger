@@ -27,7 +27,7 @@ Trial case: issue a ₹9,000 proforma, take ₹4,500 by UPI, add ₹1,500 in foo
 | Daily desk | Reach outstanding stays, expenses, proformas and the permitted restaurant screen directly. Print a saved payment voucher without another expense. | First implementation |
 | Local browser access | One Windows host opens at sign-in by choice. A missing external drive should not trigger a folder wizard for routine work. | Requires Windows trial |
 | Cashbook | One dated list of payments, refunds and expenses with hotel and restaurant filters. Separate cash, bank, UPI and card. Track internal transfers separately. | Date and method filters implemented. Department filters and transfers remain planned. |
-| Invoice editor | Start without a reservation, duplicate drafts, enter nights and inclusive rates, apply advances, combine or separate food, retain terms and export a compact PDF. | Planned |
+| Invoice editor | Start without a reservation, duplicate drafts, enter nights and inclusive rates, apply advances, combine or separate food, retain terms and export a compact PDF. | Direct PDF, date-based nights, editable lines and stated advance implemented. Saved drafts and food lines remain planned. |
 | Final documents | Accountant verifies numbering, tax treatment, originals and correction process. Prove the trial case including retry and refund. | Issuance remains disabled |
 | Closing | Count cash against opening plus cash receipts less cash refunds and payouts. Explain differences and export the register. | Existing close to simplify |
 
@@ -38,3 +38,9 @@ Use the Windows package on one host with the original Windows account. The brows
 Use the tray command to close safely before upgrades. An existing ledger requires a fresh verified pair of encrypted database and owner files. Preserve the original data, WAL, credentials and backup keys on any failure. A same-PC copy cannot cover loss of the machine. Prove an independent restore before live use.
 
 Before release, test clean setup, upgrade with existing records and disconnected external drive, locked key, busy port, reboot, sign-in, printer and restore on a spare PC. Compare guest counts, receipts, balances and owner login. Record the build and result here when verified. Update this record whenever a milestone or design decision changes.
+
+## Direct proformas • 23 December 2026
+
+From Today choose **Create proforma** or use **Proforma without booking** under Invoices. Enter the dates and guest name. Change line nights for a shorter stay within the group. Leave Bill to blank to use the guest name. Each download has its own PF reference and stays editable in the open dialog. Closing discards the form. Keep the downloaded PDF for your records.
+
+A stated advance only changes the amount shown on this request. Record actual money once against the relevant booking. For a saved reservation document use the booking selector. The GH sequence and room calendar remain separate from direct requests.

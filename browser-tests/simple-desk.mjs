@@ -50,7 +50,18 @@ try{
   await page.waitForFunction(()=>document.querySelectorAll('.cashbook-row').length===1);
   assert.match(await page.innerText('#cashbook-status'),/Change -₹850.00/);
   assert.match(await page.innerText('#cashbook-rows'),/PV-\d{4}-0001/);
-  for(const [id,focus] of [['receive','bookings'],['invoice','invoice-booking-select'],['food','menu-search']]){
+  await page.click('#desk-invoice');
+  const form=page.locator('#invoice-form');
+  for(const [key,value] of Object.entries({guest_name:'Synthetic',checkin:'2027-12-01',checkout:'2027-12-03',
+    description:'Heritage CP',rate:'4500',advance:'4500'}))await form.locator('[name='+key+']').fill(value);
+  assert.equal(await form.locator('[name=nights]').inputValue(),'2');
+  assert.match(await form.innerText(),/Due ₹4,500.00/);
+  const [pdf]=await Promise.all([page.waitForEvent('download'),form.locator('[type=submit]').click()]);
+  assert.match(pdf.suggestedFilename(),/^PF-.*-proforma\.pdf$/);
+  assert.equal(await form.isVisible(),true);
+  assert.equal(db.prepare('SELECT count(*) n FROM bookings').get().n,0);
+  await page.click('#cancel-invoice');
+  for(const [id,focus] of [['receive','bookings'],['food','menu-search']]){
     await page.goto(home);
     await page.click('#desk-'+id);
     await page.waitForFunction(id=>document.activeElement.id===id,focus);
