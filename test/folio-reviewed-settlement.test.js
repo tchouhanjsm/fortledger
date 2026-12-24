@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import {openDatabase} from '../src/database.js';
-import {getGuestFolio,settleCombined,settleRoomBill} from '../src/folio.js';
+import {findCombinedReceipt,getGuestFolio,settleCombined,settleRoomBill} from '../src/folio.js';
 import {createRestaurantBill,importMenuCsv,listMenu} from '../src/restaurant.js';
 import {createApp} from '../src/server.js';
 
@@ -76,5 +76,24 @@ test('legacy review-less request markers replay original response only; new lega
     assert.deepEqual(settleCombined(db,id,'cash',actor,{request_id}),{...response,already_recorded:true});
     assert.throws(()=>settleCombined(db,id,'cash',actor,{request_id:randomUUID()}),/Review the current folio/);
     assert.deepEqual(counts(),before);
+  }finally{db.close();}
+});
+test('combined receipt checks bind the booking, operator and request without posting again',()=>{
+  const {db,id,addFood,counts}=fixture();
+  try{
+    const request_id=randomUUID();
+    assert.equal(findCombinedReceipt(db,id,request_id,actor),null);
+    addFood();
+    const saved=settleCombined(db,id,'upi',actor,{request_id,review_token:getGuestFolio(db,id).review_token});
+    const before=counts();
+    assert.equal(findCombinedReceipt(db,id+1,request_id,actor),null);
+    assert.equal(findCombinedReceipt(db,id,request_id,{...actor,id:7}),null);
+    assert.equal(findCombinedReceipt(db,id,request_id,actor).settlement_group,saved.settlement_group);
+    assert.deepEqual(counts(),before);
+    addFood();
+    const foodOnly=randomUUID();
+    settleCombined(db,id,'cash',actor,{request_id:foodOnly,review_token:getGuestFolio(db,id).review_token});
+    assert.equal(findCombinedReceipt(db,id,foodOnly,actor).restaurant_paid_paise,150000);
+    assert.equal(findCombinedReceipt(db,id,request_id,actor).total_paid_paise,600000);
   }finally{db.close();}
 });

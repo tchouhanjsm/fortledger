@@ -14,7 +14,8 @@ await new Promise(resolve=>server.once('listening',resolve));
 let browser;
 try{
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined});
-  const page=await browser.newPage({viewport:{width:390,height:844}});
+  const context=await browser.newContext({viewport:{width:390,height:844}});
+  const page=await context.newPage();
   page.setDefaultTimeout(10000);
   const confirms=[];
   page.on('dialog',async dialog=>{confirms.push(dialog.message());await dialog.accept();});
@@ -51,6 +52,63 @@ try{
   assert.equal(db.prepare('SELECT COUNT(*) n FROM payments').get().n,1);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM restaurant_settlements').get().n,1);
   assert.equal(db.prepare('SELECT method FROM payments').get().method,'upi');
+  // A lost response followed by a closed tab must remain discoverable in
+  // Receive money even at zero due. The recovery check performs no POST.
+  addFood();
+  const dashboard='http://127.0.0.1:'+server.address().port+'/#dashboard';
+  const till=await context.newPage();
+  till.setDefaultTimeout(10000);
+  till.on('dialog',d=>d.accept());
+  await till.goto(dashboard);
+  await till.click('#desk-receive');
+  await till.getByRole('button',{name:'Review / settle folio'}).click();
+  let submitted;
+  await till.route('**/folio/settle-combined',async route=>{
+    submitted=route.request().postDataJSON().request_id;
+    assert.equal((await route.fetch()).status(),201);
+    await route.abort();
+  },{times:1});
+  await till.click('#folio-combined');
+  await till.waitForFunction(()=>document.querySelector('#folio-message').textContent.includes('Payment outcome not confirmed'));
+  const stored=await till.evaluate(()=>Object.entries(localStorage).filter(([key])=>key.startsWith('fortledger.combined.pending.')));
+  assert.deepEqual(stored,[['fortledger.combined.pending.0.'+id,submitted]]);
+  await till.close();
+  await page.goto(dashboard);
+  await page.reload();
+  let writes=0;
+  page.on('request',r=>{if(r.method()==='POST'&&r.url().includes('/folio/'))writes++;});
+  await page.click('#desk-receive');
+  await page.getByRole('button',{name:'Recover settlement'}).click();
+  await page.getByRole('button',{name:'Check original settlement'}).click();
+  await page.waitForFunction(()=>document.querySelector('#folio-message').textContent.includes('Original combined settlement recovered'));
+  assert.match(await page.textContent('#folio-message'),/Food ₹1,500.00/);
+  assert.equal(writes,0);
+  assert.equal(await page.evaluate(key=>localStorage.getItem(key),stored[0][0]),null);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM payments').get().n,1);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM restaurant_settlements').get().n,2);
+
+  // No commit occurred. Keep the same ID through a read-only lookup and
+  // require an explicit new confirmation before the first successful write.
+  addFood();
+  await page.goto(dashboard);await page.reload();
+  await page.click('#desk-receive');
+  await page.getByRole('button',{name:'Review / settle folio'}).click();
+  await page.route('**/folio/settle-combined',async route=>{
+    submitted=route.request().postDataJSON().request_id;
+    await route.abort();
+  },{times:1});
+  await page.click('#folio-combined');
+  await page.waitForFunction(()=>document.querySelector('#folio-message').textContent.includes('Payment outcome not confirmed'));
+  await page.goto(dashboard);await page.reload();
+  await page.click('#desk-receive');
+  await page.getByRole('button',{name:'Recover settlement'}).click();
+  await page.getByRole('button',{name:'Check original settlement'}).click();
+  await page.waitForFunction(()=>document.querySelector('#folio-message').textContent.includes('No matching receipt'));
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM restaurant_settlements').get().n,2);
+  await page.click('#folio-combined');
+  await page.waitForFunction(()=>document.querySelector('#folio-message').textContent.includes('Combined payment saved'));
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM folio_settlement_requests WHERE request_id=?').get(submitted).n,1);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM restaurant_settlements').get().n,3);
   console.log('PASS: reviewed folio rejects stale split and recovers original committed payment');
 }finally{
   await browser?.close();server.close();db.close();

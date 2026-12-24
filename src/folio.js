@@ -41,6 +41,24 @@ function executeOnce(db,{requestId,kind,bookingId,billId,method,accommodationMet
     return {...result,already_recorded:false};
   }).immediate();
 }
+// Lookup is read-only. A zero balance alone cannot identify which desk
+// received payment. Match the original booking, request and audited operator.
+export function findCombinedReceipt(db,bookingId,requestId,actor){
+  if(!actor||!Number.isSafeInteger(bookingId)||bookingId<1||
+    typeof requestId!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(requestId))
+    throw new Error('Invalid settlement request lookup');
+  const row=db.prepare(`SELECT response_json FROM folio_settlement_requests
+    WHERE kind='combined' AND booking_id=? AND request_id=?`).get(bookingId,requestId);
+  if(!row)return null;
+  const receipt=JSON.parse(row.response_json);
+  const owned=db.prepare(`SELECT 1 FROM operation_audit
+    WHERE action IN ('payment.recorded','settlement.recorded')
+      AND (actor_id=? OR (actor_id IS NULL AND actor_username=?))
+      AND json_extract(details,'$.booking_id')=?
+      AND json_extract(details,'$.settlement_group')=? LIMIT 1`)
+    .get(actor.id,actor.username,bookingId,receipt.settlement_group);
+  return owned?receipt:null;
+}
 const METHODS=['cash','upi','card'];
 function validMethod(method){if(!METHODS.includes(method))throw new Error('Choose cash, UPI, or card');return method;}
 function getBooking(db,id){

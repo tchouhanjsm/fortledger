@@ -2,7 +2,7 @@ import {randomBytes} from 'node:crypto';
 import { bookingTotals,nightsBetween,toPaise } from './finance.js';
 import {hotelBusinessDate} from './hotel-clock.js';
 import { FIXED_TERMS } from './terms.js';
-import { normalizeInvoiceInput } from './invoice-lines.js';
+import { invoiceQuantity,normalizeInvoiceInput } from './invoice-lines.js';
 import { NET_PAYMENTS_SQL } from './payment-ledger.js';
 import { getBusinessSettings } from './business-settings.js';
 import {getActiveLogoId} from './hotel-logo.js';
@@ -16,8 +16,6 @@ export function directProforma(db,input){
   const details=normalizeInvoiceInput({...input,bill_to:input.bill_to||input.guest_name},
     {guest_name:input.guest_name,checkin:input.checkin,checkout:input.checkout});
   if(details.total_paise===0)throw new Error('Enter a positive room rate');
-  if(details.lines.some(line=>line.nights>nights))
-    throw new Error('Line nights exceed the stay dates');
   const paid_paise=toPaise(input.advance??0);
   if(paid_paise>details.total_paise)throw new Error('Advance exceeds the proforma total');
   const issued_on=hotelBusinessDate();
@@ -94,12 +92,10 @@ function draftDate(value){
     throw new Error('Enter a valid stay date');
   return day;
 }
-function draftNumber(value,max){
+function draftNumber(value,field){
   if(value==null||value==='')return '';
-  if(max){
-    if(!['number','string'].includes(typeof value)||!/^\d{1,3}$/.test(value)||Number(value)<1||Number(value)>max)
-      throw new Error('Check the number of rooms and nights');
-  }else if(String(value).length>20||toPaise(value)>1e11)throw new Error('Amount is too high');
+  if(field)invoiceQuantity(value,field);
+  else if(String(value).length>20||toPaise(value)>1e11)throw new Error('Amount is too high');
   return value;
 }
 function draftBody(input){
@@ -113,8 +109,8 @@ function draftBody(input){
     bill_to_address:draftText(input.bill_to_address,500),advance:draftNumber(input.advance),
     lines:lines.map(line=>{
       if(!line||typeof line!=='object'||Array.isArray(line))throw new Error('Invalid accommodation line');
-      return {description:draftText(line.description,200),rooms:draftNumber(line.rooms,7),
-        nights:draftNumber(line.nights,366),rate:draftNumber(line.rate)};
+      return {description:draftText(line.description,200),rooms:draftNumber(line.rooms,'rooms'),
+        nights:draftNumber(line.nights,'nights'),rate:draftNumber(line.rate)};
     })};
 }
 export function listDirectDrafts(db){
