@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 import {toPaise} from './finance.js';
 import {expenseDate} from './expenses.js';
 import {dailyCollections} from './daily-collections.js';
@@ -35,7 +36,7 @@ function relevant(report){
 function fingerprint(snapshot){
   return createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
 }
-export function createDailyClose(db,input,actor){
+export function createDailyClose(db,input,actor,{requireReview=false}={}){
   if(!actor||!input||typeof input!=='object'||Array.isArray(input))throw new Error('Invalid close details');
   const day=expenseDate(input.business_date),request_id=input.request_id;
   if(typeof request_id!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(request_id))
@@ -52,9 +53,14 @@ export function createDailyClose(db,input,actor){
       return {...existing,snapshot:JSON.parse(existing.snapshot),already_recorded:true,stale:reportChanged(db,existing)};
     }
     const report=dailyCollections(db,day),snapshot=relevant(report);
-    const expected=opening+report.by_method.cash.net_collected_paise-report.by_method.cash.expense_paise;
+    // Check inside the existing transaction, after resolving a lost confirmation.
+    if((requireReview||input.reviewed_methods!==undefined)&&
+       !isDeepStrictEqual(input.reviewed_methods,report.by_method))
+      throw new Error('Closing totals changed or were not reviewed. Check the current figures before closing.');
+    const expected=opening+(report.by_method.cash.net_collected_paise-report.by_method.cash.expense_paise);
     if(!Number.isSafeInteger(expected))throw new Error('Cash total exceeds supported range');
     const discrepancy=counted-expected;
+    if(!Number.isSafeInteger(discrepancy))throw new Error('Cash difference exceeds supported range');
     if(discrepancy!==0&&input.acknowledge_discrepancy!==true)
       throw new Error('Cash discrepancy requires explicit operator acknowledgment');
     if(report.unrecorded_method_paise>0&&input.acknowledge_unrecorded!==true)

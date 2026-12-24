@@ -102,3 +102,22 @@ Direct accommodation receipts now require the currently reviewed accommodation d
 ### Collecting a stay with restaurant charges
 
 Check **Total due** against the room and food lines. Use **+ Room payment** for a room-only receipt, including a partial payment. Food stays outstanding. Use **Review / settle folio** in Receive money or **Guest folio** in Bookings to collect both. If only food remains, open the folio. Recover an unconfirmed payment before collecting again.
+
+### Reception workflow review · 24 December 2026
+
+- Select **In-house rooms**, **Arrivals pending**, **Departures pending** or **Outstanding** on Today to open the matching guest list. The first figure counts rooms, so one group booking can represent several rooms.
+- **Receive money → Recover settlement → Check original settlement** looks up an interrupted combined payment without posting one. Return with the same operator, browser profile and hotel address. Only the pending reference is retained locally. Check the ledger and actual funds before retrying. A different device, cleared browser storage or a missing receipt requires manual reconciliation. A zero balance alone cannot identify who received payment.
+- **Save draft** keeps a direct proforma editable. Closing a changed proforma asks before discarding edits. Downloading a PDF does not save a draft. A browser reload or device shutdown can still lose unsaved edits.
+- Check the dates, room count and advance when the preview flags a problem. A shorter stay on an individual line is allowed. Automatic night counts leave manually adjusted lines alone.
+- At closing, enter opening cash and the physical count. FortLedger calculates the difference. Check the date and reconcile discrepancies before confirming. If payment totals change during sign-off, review the refreshed totals and count again. Refresh older browser tabs before the first close after updating.
+
+### Decisions from the team review
+
+| Workflow | Automation adopted | Decision left to staff |
+| --- | --- | --- |
+| Reception | Open the matching work queue from the summary | Confirm arrival or departure |
+| Interrupted payment | Locate the original receipt by its reference | Check the money and approve a retry |
+| Invoicing | Check quantities and protect unsaved edits | Set rates, choose group lines, save or discard |
+| Closing | Compare payment totals again during the write | Count cash and acknowledge differences |
+
+Keep automatic restart recovery separate from these changes. Test a failed startup on a disposable Windows host before enabling unattended updates. Preserve the previous program files, the ledger and original credentials. Continue to use the release checks in [device acceptance](PHASE8_RELEASE_GATES.md).

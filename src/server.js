@@ -46,7 +46,7 @@ import {importMenuCsv,planMenuImport,listMenu,listMenuForManagement,setMenuItemA
 import {listRestaurantTables,createRestaurantTable,changeRestaurantTable,
   previewRestaurantTableSetup,applyRestaurantTableSetup} from './restaurant-tables.js';
 import {planBundledMenuSync,applyBundledMenuSync} from './bundled-garh-jaisal-menu.js';
-import {getGuestFolio,settleRoomBill,settleCombined} from './folio.js';
+import {getGuestFolio,settleRoomBill,settleCombined,findCombinedReceipt} from './folio.js';
 import {adjustedAccommodation,recordAccommodationAdjustment} from './accommodation-adjustments.js';
 import { NET_PAYMENTS_SQL, paymentHistory,recordRefund } from './payment-ledger.js';
 import {createStaff,listStaff,updateStaff,updateOwnProfile} from './staff.js';
@@ -329,7 +329,7 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
   });
   app.post('/api/finance/closing',(req,res,next)=>{
     try{
-      const entry=createDailyClose(db,req.body,req.actor);
+      const entry=createDailyClose(db,req.body,req.actor,{requireReview:true});
       res.status(entry.already_recorded?200:201).json(entry);
     }catch(error){next(error);}
   });
@@ -388,6 +388,12 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
     try{
       const result=recordAccommodationAdjustment(db,Number(req.params.id),req.body,req.actor);
       res.status(result.already_recorded?200:201).json(result);
+    }catch(error){next(error);}
+  });
+  app.get('/api/bookings/:id/folio/settle-combined/:requestId',(req,res,next)=>{
+    try{
+      const receipt=findCombinedReceipt(db,Number(req.params.id),req.params.requestId,req.actor);
+      res.set('Cache-Control','no-store').json({receipt});
     }catch(error){next(error);}
   });
   app.post('/api/bookings/:id/folio/settle-combined',(req,res,next)=>{

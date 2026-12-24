@@ -35,7 +35,8 @@ export function createConfirmAction(dialog){
         resolve(accepted);
       }
       const onCancel=event=>{event.preventDefault();finish(false);};
-      const onClose=()=>finish(false);
+      // A prior close event may arrive after this shared dialog has reopened.
+      const onClose=()=>{if(!dialog.open)finish(false);};
       const onApprove=()=>finish(true);
       const onReject=()=>finish(false);
       dialog.addEventListener('cancel',onCancel);

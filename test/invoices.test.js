@@ -76,7 +76,8 @@ test('direct PDF does not reserve inventory, collect an advance or use a booking
   const input={guest_name:'Group',checkin:'2027-12-01',checkout:'2027-12-03',advance:'4500',
     lines:[{description:'Heritage CP',rate:'4500.50',nights:2,rooms:1}]};
   for(const change of [{checkout:input.checkin},{checkout:'2027-02-30'},{advance:'9001.01'},
-    {advance:'-1'},{lines:[]},{lines:[{...input.lines[0],nights:3}]}]){
+    {advance:'-1'},{lines:[{...input.lines[0],nights:true}]},{lines:[{...input.lines[0],rooms:'1e0'}]},
+    {lines:[]},{lines:[{...input.lines[0],nights:3}]}]){
     assert.equal((await json(endpoint,'POST',{...input,...change})).status,400);
   }
   for(let attempt=0;attempt<2;attempt++){
@@ -89,6 +90,25 @@ test('direct PDF does not reserve inventory, collect an advance or use a booking
   for(const table of ['bookings','payments','invoices'])
     assert.equal(db.prepare('SELECT COUNT(*) n FROM '+table).get().n,0);
   assert.equal(db.prepare('SELECT last_number FROM invoice_sequence').get().last_number,0);
+}));
+
+test('invoice quantities use whole digits and respect the stay even when the total still matches',()=>fixture(async({db,json})=>{
+  const b=await json('/api/bookings','POST',{...booking,rooms_count:1});
+  assert.equal(b.status,201);
+  const path='/api/bookings/'+b.value.id+'/proforma';
+  const line={description:'Heritage CP',rooms:'1',nights:'1',rate:'4500.00'};
+  for(const [change,error] of [
+    [{rooms:true},/room quantity/],[{nights:[1]},/night quantity/],
+    [{rooms:'0x1'},/room quantity/],[{nights:'1e0'},/night quantity/],
+    [{rooms:2,rate:2250},/booked room count/],[{nights:2,rate:2250},/stay dates/]
+  ]){
+    const response=await json(path,'POST',{lines:[{...line,...change}]});
+    assert.equal(response.status,400);
+    assert.match(response.value.error,error);
+  }
+  assert.equal(db.prepare('SELECT last_number FROM invoice_sequence WHERE id=1').get().last_number,0);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM invoices').get().n,0);
+  assert.equal((await json(path,'POST',{lines:[line]})).status,201);
 }));
 
 test('partial direct drafts can be reopened, completed or copied without posting anything',()=>fixture(async({db,json,base})=>{

@@ -124,6 +124,7 @@
       <label>Opening cash float (₹)<input name="opening_cash" type="number" min="0" step="0.01" value="0" required></label>
       <label>Physical closing cash counted (₹)<input name="counted_cash" type="number" min="0" step="0.01" required></label>
       <label>Closing note<input name="note" maxlength="400" placeholder="Variances, bank reconciliation notes"></label>
+      <output id="daily-close-difference" class="wide" aria-live="polite" hidden></output>
       <label><input name="acknowledge_discrepancy" type="checkbox"> I acknowledge any cash discrepancy</label>
       <label><input name="acknowledge_unrecorded" type="checkbox"> I reviewed unrecorded legacy payment methods</label>
       <button type="submit" class="primary">Record reviewed day close</button>

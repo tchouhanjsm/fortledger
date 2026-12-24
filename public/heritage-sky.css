@@ -24,14 +24,14 @@
 }
 body{color:var(--hs-ink);background:var(--hs-ivory)}
 main{min-width:0;max-width:1600px;padding:var(--sh-space-8)}
-.sidebar{background:var(--sh-indigo);color:#f9f7f1;width:246px;padding:var(--sh-space-6) var(--sh-space-4);border-right:1px solid rgba(255,255,255,.08)}
+.sidebar{background:#103e3c;color:#f9f7f1;width:246px;padding:var(--sh-space-6) var(--sh-space-4);border-right:1px solid rgba(255,255,255,.08)}
 .brand{padding:8px 10px 28px}.brandmark{background:var(--hs-gold);color:#192b42}
 .brand small{color:#d5dfeb}
 .sidebar nav{display:grid;gap:5px}
 .sidebar nav a{justify-content:flex-start;align-items:center;gap:var(--sh-space-3);min-height:var(--sh-control-height);color:#e1e9f2;line-height:1.35;padding:var(--sh-space-3) var(--sh-space-4);border-radius:var(--hs-control-radius);font-size:13px}
 .sidebar .nav-icon{display:block;flex:0 0 20px;width:20px;height:20px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}
 .sidebar nav a:hover{background:rgba(255,255,255,.1);color:white}
-.sidebar nav a.active{background:#36506b;color:white;box-shadow:inset 3px 0 var(--hs-gold)}
+.sidebar nav a.active{background:#24605c;color:white;box-shadow:inset 3px 0 var(--hs-gold)}
 .sidebar-bottom{border-color:#38506a;color:#e1e9f2}
 .sidebar-bottom small{color:#c4d0dc}
 header{margin-bottom:var(--sh-space-6);align-items:flex-start;gap:var(--sh-space-4)}
@@ -48,8 +48,8 @@ header p,.panel p{color:var(--hs-muted);line-height:1.5}
   font:inherit;font-size:13px;font-weight:650;line-height:1.35;
   text-decoration:none;transition:background-color .15s,border-color .15s;
 }
-.primary{background:var(--hs-ink);border-color:var(--hs-ink);color:white}
-.primary:hover{background:#30496a;border-color:#30496a}
+.primary{background:#115951;border-color:#115951;color:white}
+.primary:hover{background:#0b443e;border-color:#0b443e}
 .secondary{background:var(--hs-surface);border-color:#cbd4dd;color:var(--hs-ink)}
 .secondary:hover{background:var(--hs-sky)}
 .primary:disabled,.secondary:disabled{opacity:.55}
@@ -273,7 +273,7 @@ dialog::backdrop{background:rgba(23,38,62,.72)}
     padding:12px 8px;
   }
   .sidebar nav a[aria-current="page"]{
-    background:#36506b;
+    background:#24605c;
     box-shadow:inset 3px 0 var(--hs-gold);
   }
   .sidebar nav a:focus-visible{
@@ -335,3 +335,24 @@ dialog::backdrop{background:rgba(23,38,62,.72)}
   .sidebar.is-collapsed .sidebar-bottom{display:none}
 }
 @media(prefers-reduced-motion:reduce){.sidebar{transition:none}}
+
+
+/* Keep the label with its control when another label in the row wraps. */
+#booking-form>.form-grid, #expense-form, #direct-dates,
+#invoice-form .form-grid, #daily-close-form{align-items:end}
+#booking-form label:has(#category-select),
+#booking-form label:has(#advance-method){grid-column:1/-1}
+#booking-form label, #expense-form label, #daily-close-form label{min-width:0}
+@media(min-width:720px){
+  #booking-dialog{width:min(780px,94vw);max-width:94vw}
+  #booking-form>.form-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 18px}
+  #booking-form>.form-grid>label:has([name=guest_name],[name=company_name]){grid-column:auto}
+}
+@media screen{
+  .sidebar .brandmark{background:#f4cb86;color:#143a36;flex-shrink:0}
+  .sidebar nav a[aria-current=page]{box-shadow:inset 3px 0 #f4cb86}
+  .sidebar nav a:hover{background:#225652}
+  .sidebar .sidebar-bottom{border-color:#386360}
+  header h1,.dialog-heading h2{color:#103e3c}
+  .form-grid label:focus-within,.staff-create label:focus-within{color:#115951}
+}

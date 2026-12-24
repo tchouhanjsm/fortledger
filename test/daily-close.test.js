@@ -75,11 +75,29 @@ test('front desk and cashier cannot close financial day; manager can',async()=>{
       headers:{'Content-Type':'application/json',Cookie:cookie},body:JSON.stringify(input)});
     assert.equal((await post(cashier)).status,403);
     assert.equal((await post(desk)).status,403);
+    const missing=await post(manager);
+    assert.equal(missing.status,400);
+    assert.match((await missing.json()).error,/Closing totals changed/);
+    const reviewed=async()=>await (await fetch(base+'/api/finance/daily?date='+input.business_date,
+      {headers:{Cookie:manager}})).json();
+    input.reviewed_methods=(await reviewed()).by_method;
+    const lateExpense=()=>recordExpense(db,{business_date:input.business_date,amount:'5.20',category:'supplies',
+      method:'upi',request_id:randomUUID()},{id:0,role:'owner',username:'owner'});
+    lateExpense();
+    const stale=await post(manager);
+    assert.equal(stale.status,400);
+    assert.match((await stale.json()).error,/Closing totals changed/);
+    assert.equal(getDailyClose(db,input.business_date),null);
+    input.reviewed_methods=(await reviewed()).by_method;
     const saved=await post(manager);
     assert.equal(saved.status,201);
     const result=await saved.json();
     assert.equal(result.expected_cash_paise,10000);
     assert.equal(result.actor_username,'manager44');
+    lateExpense();
+    const retry=await post(manager);
+    assert.equal(retry.status,200);
+    assert.equal((await retry.json()).id,result.id);
     assert.equal((await fetch(base+'/api/finance/closing?date=2026-12-02',{headers:{Cookie:manager}})).status,200);
     assert.equal((await fetch(base+'/api/finance/closing?date=2026-12-02',{headers:{Cookie:cashier}})).status,403);
   }finally{await new Promise(resolve=>server.close(resolve));db.close();}

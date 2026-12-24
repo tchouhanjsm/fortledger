@@ -81,6 +81,52 @@ export async function runFinanceFreshnessSmoke(browser){
     await a.waitForFunction(()=>document.querySelector('#refresh-message').textContent.includes('refreshed'));
     assert.equal(await a.locator('#expense-form [name=business_date]').inputValue(),'2026-12-22');
     assert.match(await a.locator('#expense-date-awareness').innerText(),/Review the date/);
+    // Count cash manually. Only the selected day's cash movements affect the preview.
+    await a.click('#home-closing summary');
+    const form=a.locator('#daily-close-form');
+    const comparison=a.locator('#daily-close-difference');
+    await form.locator('[name=business_date]').fill('2026-12-23');
+    await form.locator('[name=opening_cash]').fill('1000');
+    assert.equal(await comparison.isVisible(),false);
+    await form.locator('[name=counted_cash]').fill('149.25');
+    await comparison.waitFor();
+    assert.match(await comparison.innerText(),/Expected ₹150.00 · Counted ₹149.25 · Short ₹0.75/);
+    await form.locator('[name=acknowledge_discrepancy]').check();
+    await form.locator('[name=counted_cash]').fill('150.10');
+    assert.equal(await form.locator('[name=acknowledge_discrepancy]').isChecked(),false);
+    assert.match(await comparison.innerText(),/Over ₹0.10/);
+    await form.locator('[name=counted_cash]').fill('150');
+    assert.match(await comparison.innerText(),/Cash matches/);
+    await form.locator('[name=business_date]').fill('');
+    assert.equal(await comparison.isVisible(),false);
+    await form.locator('[name=business_date]').fill('2026-12-24');
+    await comparison.waitFor();
+    assert.match(await comparison.innerText(),/Expected ₹1,000.00.*Short ₹850.00/);
+    assert.equal(await form.locator('[name=counted_cash]').inputValue(),'150');
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM daily_closes').get().n,0);
+    const confirmations=[];
+    a.on('dialog',async dialog=>{confirmations.push(dialog.message());await dialog.accept();});
+    await form.locator('[name=acknowledge_discrepancy]').check();
+    await a.route('**/api/finance/closing',async route=>{
+      // A second desk posts a cash expense after the count was reviewed.
+      await b.click('#expense-form button[type=submit]');
+      await b.waitForFunction(()=>document.querySelector('#expense-message').textContent.includes('Expense saved.'));
+      await route.continue();
+    },{times:1});
+    await form.locator('[name=business_date]').fill('2026-12-23');
+    await comparison.waitFor();
+    await form.locator('button[type=submit]').click();
+    await a.waitForFunction(()=>document.querySelector('#daily-close-message').textContent.includes('Closing totals changed'));
+    await comparison.waitFor();
+    assert.match(confirmations[0],/2026-12-23.*\n.*Cash matches/);
+    assert.match(await comparison.innerText(),/Expected ₹27.00.*Over ₹123.00/);
+    assert.equal(await form.locator('[name=acknowledge_discrepancy]').isChecked(),false);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM daily_closes').get().n,0);
+    await form.locator('[name=counted_cash]').fill('27');
+    await form.locator('button[type=submit]').click();
+    await a.waitForFunction(()=>document.querySelector('#daily-close-summary').textContent.includes('Closing recorded'));
+    assert.equal(await comparison.isVisible(),false);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM daily_closes').get().n,1);
     console.log('PASS: coherent two-browser finance refresh and India midnight draft/date retention');
   }finally{
     await Promise.all(contexts.map(c=>c.close()));

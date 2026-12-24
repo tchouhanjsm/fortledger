@@ -74,6 +74,21 @@ try{
     description:'Heritage CP',rate:'4500',advance:'4500'}))await form.locator('[name='+key+']').fill(value);
   assert.equal(await form.locator('[name=nights]').inputValue(),'2');
   assert.match(await form.innerText(),/Due ₹4,500.00/);
+  const downloadButton=form.locator('[type=submit]');
+  for(const [field,value,reason] of [
+    ['nights','3','Line nights exceed the stay dates'],
+    ['nights','1',''], // Shorter group stays remain valid.
+    ['advance','4500.01','Advance exceeds total'],
+    ['advance','4500',''],
+    ['rate','0','Enter a positive room rate'],
+    ['rate','4500',''],
+    ['nights','2','']
+  ]){
+    await form.locator('[name='+field+']').fill(value);
+    assert.equal(await downloadButton.isDisabled(),Boolean(reason));
+    if(reason)assert.ok((await form.innerText()).includes(reason));
+    assert.equal(await form.locator('#draft-save').isEnabled(),true);
+  }
   await page.click('#proforma-preview summary');
   const paper=page.locator('#proforma-paper');
   assert.match(await paper.innerText(),/Heritage CP/);

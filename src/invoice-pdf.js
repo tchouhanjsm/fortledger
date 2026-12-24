@@ -14,9 +14,9 @@ function amount(pdf,value,y,{bold=false,size=9}={}){
   pdf.fillColor(INK).font(bold?'Helvetica-Bold':'Helvetica').fontSize(size)
     .text(money(value),441,y,{width:111,align:'right',lineBreak:false});
 }
-function safeLine(pdf,value,x,y,width,{size=9,maxHeight=27,color=INK,bold=false}={}){
+function safeLine(pdf,value,x,y,width,{size=9,maxHeight=27,color=INK,bold=false,align='left'}={}){
   pdf.fillColor(color).font(bold?'Helvetica-Bold':'Helvetica').fontSize(size)
-    .text(String(value||''),x,y,{width,height:maxHeight,ellipsis:true,lineGap:1});
+    .text(String(value||''),x,y,{width,height:maxHeight,ellipsis:true,lineGap:1,align});
 }
 function termsHeight(pdf,terms,fontSize){
   pdf.font('Helvetica').fontSize(fontSize);
@@ -41,9 +41,14 @@ export function streamProformaPdf(snapshot,response,logo=null){
     catch{ /* A malformed optional brand image must not destroy the invoice. */ }
   }
   const titleX=logo?.data?118:LEFT+13;
-  safeLine(pdf,(business.hotel_name||'Garh Jaisal').toUpperCase(),titleX,37,285,{size:20,maxHeight:32,bold:true});
+  const hotel=(business.hotel_name||'Garh Jaisal').toUpperCase();
+  const numberWidth=164,titleWidth=RIGHT-numberWidth-10-titleX;
+  const nameWidth=pdf.font('Helvetica-Bold').fontSize(20).widthOfString(hotel);
+  const titleSize=Math.max(16,Math.min(20,20*titleWidth/(nameWidth+1)));
+  safeLine(pdf,hotel,titleX,37,titleWidth,{size:titleSize,maxHeight:29,bold:true});
   safeLine(pdf,snapshot.kind==='direct'?'PROFORMA  /  PAYMENT REQUEST':'PROFORMA  /  RESERVATION SUMMARY',titleX,67,280,{size:8.4,maxHeight:15,color:MUTED});
-  safeLine(pdf,snapshot.number,362,41,190,{size:11.5,maxHeight:18,bold:true});
+  // Keep the document number flush with the issue date and clear of the logo + name.
+  safeLine(pdf,snapshot.number,RIGHT-numberWidth,41,numberWidth,{size:11.5,maxHeight:18,bold:true,align:'right'});
   pdf.fillColor(MUTED).font('Helvetica').fontSize(8.5)
     .text('Issued '+snapshot.issued_on,362,62,{width:190,align:'right',lineBreak:false});
   const supplier=[business.address,business.gstin?'GSTIN: '+business.gstin:null].filter(Boolean).join('   |   ');
@@ -52,7 +57,7 @@ export function streamProformaPdf(snapshot,response,logo=null){
 
   section(pdf,'BILL TO',151);
   safeLine(pdf,snapshot.bill_to||snapshot.company_name||snapshot.guest_name,LEFT,167,245,{size:12,bold:true,maxHeight:31});
-  if(snapshot.bill_to_address)safeLine(pdf,snapshot.bill_to_address,LEFT,192,245,{size:8,maxHeight:30,color:MUTED});
+  if(snapshot.bill_to_address)safeLine(pdf,snapshot.bill_to_address,LEFT,200,245,{size:8,maxHeight:30,color:MUTED});
   // Explicit position on the right, avoiding the left bill-to block.
   pdf.rect(322,147,230,78).fill(PALE);
   pdf.fillColor(INK).font('Helvetica-Bold').fontSize(8).text('STAY DETAILS',335,159);
@@ -67,7 +72,7 @@ export function streamProformaPdf(snapshot,response,logo=null){
   pdf.roundedRect(LEFT,239,WIDTH,28,5).fill(PALE);
   pdf.fillColor(INK).font('Helvetica-Bold').fontSize(8.5)
     .text('ACCOMMODATION',LEFT+11,249,{width:237,lineBreak:false})
-    .text('NIGHTS',322,249,{width:45,lineBreak:false})
+    .text('NIGHTS',320,249,{width:36,align:'center',lineBreak:false})
     .text('RATE',384,249,{width:67,align:'right',lineBreak:false})
     .text('AMOUNT',461,249,{width:91,align:'right',lineBreak:false});
   let y=279;
@@ -85,8 +90,8 @@ export function streamProformaPdf(snapshot,response,logo=null){
       y+=37;
     }
     safeLine(pdf,label,LEFT+10,y,253,{size:8.6,maxHeight:height});
-    safeLine(pdf,String(line.nights),325,y,36,{size:8.6,maxHeight:15});
-    pdf.fillColor(INK).font('Helvetica').fontSize(8.6).text(money(line.rate_paise),370,y,{width:83,align:'right',lineBreak:false});
+    safeLine(pdf,String(line.nights),320,y,36,{size:8.6,maxHeight:15,align:'center'});
+    pdf.fillColor(INK).font('Helvetica').fontSize(8.6).text(money(line.rate_paise),360,y,{width:91,align:'right',lineBreak:false});
     amount(pdf,line.total_paise,y,{size:8.6});
     y+=height+4;
   }
