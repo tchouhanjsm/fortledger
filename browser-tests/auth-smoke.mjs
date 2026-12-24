@@ -104,12 +104,19 @@ export async function runAuthenticatedBrowserSmoke(browser){
             'Staff never see protected backup preparation');
           assert.equal((await context.request.get(base+'/api/system/updates')).status(),403);
         }
-        const forbidden=await context.request.post(base+'/api/finance/closing',{
-          data:{business_date:user.role==='manager'?'2027-04-02':'2027-04-01',
-            opening_cash:0,counted_cash:0,request_id:randomUUID()}
-        });
-        assert.equal(forbidden.status(),['cashier','frontdesk'].includes(user.role)?403:201,
-          'Financial closing role boundary at '+user.role);
+        const canClose=['owner','manager'].includes(user.role);
+        const business_date=user.role==='manager'?'2027-04-02':'2027-04-01';
+        const closing={business_date,opening_cash:0,counted_cash:0,request_id:randomUUID()};
+        const endpoint=base+'/api/finance/closing';
+        const unreviewed=await context.request.post(endpoint,{data:closing});
+        assert.equal(unreviewed.status(),canClose?400:403,'Unreviewed close at '+user.role);
+        if(canClose){
+          const report=await context.request.get(base+'/api/finance/daily?date='+business_date);
+          assert.equal(report.status(),200);
+          const reviewed_methods=(await report.json()).by_method;
+          const saved=await context.request.post(endpoint,{data:{...closing,reviewed_methods}});
+          assert.equal(saved.status(),201,'Reviewed closing at '+user.role);
+        }
         if(user.role==='cashier'){
           const bookings=await context.request.get(base+'/api/bookings');
           assert.equal(bookings.status(),403);
