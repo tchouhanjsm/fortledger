@@ -1,36 +1,5 @@
-export function toPaise(rupees) {
-  // Parse decimal money as text, not a floating-point multiplication.
-  // Never silently round half-paise values or accept scientific notation.
-  if (typeof rupees !== 'number' && typeof rupees !== 'string') {
-    throw new Error('Amount must be a non-negative number with up to 2 decimal places');
-  }
-  if (typeof rupees === 'number' && !Number.isFinite(rupees)) {
-    throw new Error('Amount must be a non-negative number with up to 2 decimal places');
-  }
-  const value = String(rupees).trim();
-  if (!/^\d+(?:\.\d{1,2})?$/.test(value)) {
-    throw new Error('Amount must be a non-negative number with up to 2 decimal places');
-  }
-  const [whole, decimals = ''] = value.split('.');
-  const paise = BigInt(whole) * 100n + BigInt(decimals.padEnd(2, '0') || '0');
-  if (paise > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new Error('Amount exceeds safe financial range');
-  }
-  return Number(paise);
-}
-
-export function nightsBetween(checkin, checkout) {
-  const pattern = /^\d{4}-\d{2}-\d{2}$/;
-  if (!pattern.test(checkin) || !pattern.test(checkout)) throw new Error('Use YYYY-MM-DD dates');
-  const start = Date.parse(checkin + 'T00:00:00Z');
-  const end = Date.parse(checkout + 'T00:00:00Z');
-  if (!Number.isFinite(start) || !Number.isFinite(end) ||
-      new Date(start).toISOString().slice(0, 10) !== checkin ||
-      new Date(end).toISOString().slice(0, 10) !== checkout) throw new Error('Invalid dates');
-  const nights = (end - start) / 86400000;
-  if (!Number.isInteger(nights) || nights < 1) throw new Error('Checkout must be after check-in');
-  return nights;
-}
+import {nightsBetween} from '../public/invoice-validation.js';
+export {toPaise,nightsBetween} from '../public/invoice-validation.js';
 
 export function bookingTotals({ checkin, checkout, rooms_count, nightly_rate_paise, paid_paise = 0, tax_rate = 5 }) {
   const nights = nightsBetween(checkin, checkout);

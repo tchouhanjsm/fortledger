@@ -345,9 +345,11 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
   });
   app.post('/api/finance/expenses',(req,res,next)=>{
     try{
-      const saved=recordExpense(db,req.body,req.actor);
+      if(req.body.expected_actor_id!==undefined&&req.body.expected_actor_id!==req.actor.id)
+        return res.status(409).json({error:'Signed-in operator changed; nothing recorded.'});
+      const saved=recordExpense(db,req.body,req.actor,{hostDate:businessDate||hotelBusinessDate,requireDateReview:Boolean(authRecord)});
       res.status(saved.already_recorded?200:201).json(saved);
-    }catch(error){next(error);}
+    }catch(error){if(error.code==='STALE_EXPENSE_DATE')return res.status(409).json({error:error.message});next(error);}
   });
   // One read transaction pins the summary and open register to the same ledger snapshot.
   app.get('/api/finance/desk',(req,res,next)=>{
@@ -398,6 +400,8 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
   });
   app.post('/api/bookings/:id/folio/settle-combined',(req,res,next)=>{
     try{
+      if(req.body.expected_actor_id!==undefined&&req.body.expected_actor_id!==req.actor.id)
+        return res.status(409).json({error:'Signed-in operator changed; nothing recorded.'});
       if(authRecord)requireFinancialRequestId(req.body);
       const result=settleCombined(db,Number(req.params.id),req.body.method,req.actor,{
         accommodation_method:req.body.accommodation_method??req.body.method,
@@ -408,6 +412,8 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
   });
   app.post('/api/bookings/:id/folio/room-bills/:billId/settle',(req,res,next)=>{
     try{
+      if(req.body.expected_actor_id!==undefined&&req.body.expected_actor_id!==req.actor.id)
+        return res.status(409).json({error:'Signed-in operator changed; nothing recorded.'});
       if(authRecord)requireFinancialRequestId(req.body);
       const result=settleRoomBill(db,Number(req.params.id),Number(req.params.billId),
         req.body.method,req.actor,{request_id:req.body.request_id});
@@ -893,6 +899,8 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
 
   app.post('/api/bookings/:id/payments',(req,res,next)=>{
     try{
+      if(req.body.expected_actor_id!==undefined&&req.body.expected_actor_id!==req.actor.id)
+        return res.status(409).json({error:'Signed-in operator changed; nothing recorded.'});
       // Legacy unauthenticated in-memory fixtures are not a supported hotel deployment.
       if(authRecord)requireFinancialRequestId(req.body);
       const receipt=recordHotelPayment(db,Number(req.params.id),req.body,req.actor,{requireReview:Boolean(authRecord)});

@@ -2,27 +2,18 @@ import {randomBytes} from 'node:crypto';
 import { bookingTotals,nightsBetween,toPaise } from './finance.js';
 import {hotelBusinessDate} from './hotel-clock.js';
 import { FIXED_TERMS } from './terms.js';
-import { invoiceQuantity,normalizeInvoiceInput } from './invoice-lines.js';
+import { invoiceQuantity,normalizeInvoiceInput,normalizeDirectInvoiceInput } from './invoice-lines.js';
 import { NET_PAYMENTS_SQL } from './payment-ledger.js';
 import { getBusinessSettings } from './business-settings.js';
 import {getActiveLogoId} from './hotel-logo.js';
 
 // A standalone payment request is a download, never a reservation or receipt.
 export function directProforma(db,input){
-  if(!Array.isArray(input?.lines)||typeof input.checkin!=='string'||typeof input.checkout!=='string')
-    throw new Error('Enter stay dates and accommodation lines');
-  const nights=nightsBetween(input.checkin,input.checkout);
-  if(nights>366)throw new Error('Stay exceeds 366 nights');
-  const details=normalizeInvoiceInput({...input,bill_to:input.bill_to||input.guest_name},
-    {guest_name:input.guest_name,checkin:input.checkin,checkout:input.checkout});
-  if(details.total_paise===0)throw new Error('Enter a positive room rate');
-  const paid_paise=toPaise(input.advance??0);
-  if(paid_paise>details.total_paise)throw new Error('Advance exceeds the proforma total');
+  const details=normalizeDirectInvoiceInput(input);
   const issued_on=hotelBusinessDate();
   return {...details,kind:'direct',issued_on,
     number:'PF-'+issued_on.replaceAll('-','')+'-'+randomBytes(5).toString('hex').toUpperCase(),
-    business:getBusinessSettings(db),logo_asset_id:getActiveLogoId(db),terms:FIXED_TERMS,
-    paid_paise,due_paise:details.total_paise-paid_paise};
+    business:getBusinessSettings(db),logo_asset_id:getActiveLogoId(db),terms:FIXED_TERMS};
 }
 
 export function createProforma(db,bookingId,input={}){

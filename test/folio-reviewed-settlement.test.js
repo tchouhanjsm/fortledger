@@ -70,8 +70,8 @@ test('legacy review-less request markers replay original response only; new lega
   try{
     const request_id=randomUUID();
     const fingerprint=createHash('sha256').update(JSON.stringify({kind:'combined',booking_id:id,bill_id:null,method:'cash',accommodation_method:'cash',bank_reference:''})).digest('hex');
-    const response={booking_id:id,settlement_group:'historical',total_paid_paise:450000};
-    db.prepare('INSERT INTO folio_settlement_requests(request_id,kind,booking_id,fingerprint,response_json) VALUES(?,?,?,?,?)').run(request_id,'combined',id,fingerprint,JSON.stringify(response));
+    const {already_recorded,...response}=settleCombined(db,id,'cash',actor,{request_id,review_token:getGuestFolio(db,id).review_token});
+    db.prepare('UPDATE folio_settlement_requests SET fingerprint=? WHERE request_id=?').run(fingerprint,request_id);
     const before=counts();
     assert.deepEqual(settleCombined(db,id,'cash',actor,{request_id}),{...response,already_recorded:true});
     assert.throws(()=>settleCombined(db,id,'cash',actor,{request_id:randomUUID()}),/Review the current folio/);

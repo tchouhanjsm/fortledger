@@ -43,6 +43,8 @@ test('public booking/payment/restaurant POSTs require stable client IDs and repl
     const payment={request_id:randomUUID(),amount:100,method:'upi',
       expected_due_paise:450000,expected_paid_paise:0,expected_total_paise:450000};
     assert.equal((await post(payPath,{request_id:randomUUID(),amount:100,method:'upi'})).status,409);
+    assert.equal((await post(payPath,{...payment,expected_actor_id:-1})).status,409);
+    assert.equal(db.prepare('SELECT count(*) n FROM payments').get().n,0);
     assert.equal((await post(payPath,payment)).status,201);
     assert.equal((await post(payPath,{...payment,request_id:randomUUID()})).status,409);
     assert.equal((await post(payPath,payment)).status,200);

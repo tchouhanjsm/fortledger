@@ -1,3 +1,4 @@
+import {normalizeInvoiceInput,normalizeDirectInvoiceInput} from './invoice-validation.js';
 import {occupiedRoomCount,monthGrid} from './calendar-utils.js';
 import {VIEWS,viewForHash} from './navigation.js';
 import {createWorkspaceNavigator} from './workspace-navigation.js';
@@ -1153,7 +1154,7 @@ async function renderCashbook(){
     list.append(rows);
   }catch(error){if(revision===cashbookRevision){
     clearDeskSummary('Finance snapshot unavailable: '+error.message);
-    if($('#home-closing').open)clearClosingPreparation('Refresh the ledger before comparing cash.');
+    if($('#home-closing').open&&!closingSaveBusy)clearClosingPreparation('Refresh the ledger before comparing cash.');
     if(open)status.textContent=error.message;
   }}
 }
@@ -1353,7 +1354,7 @@ async function expenseAction(values){
   const oldDisabled=fields.map(f=>f.disabled);
   fields.forEach(f=>f.disabled=true);recover.disabled=true;
   try{
-    const key=expenseIntentKey();
+    const actorId=currentUser.id,key=expenseIntentKey();
     const run=async()=>{
       let request_id=localStorage.getItem(key);
       if(request_id){
@@ -1368,12 +1369,19 @@ async function expenseAction(values){
         }
         // A lookup can precede a delayed original write. Never create a new
         // identity here: server replay or mismatch must resolve the old one.
-        if(!confirm('No saved expense was found for the previous request. Confirm cash or payment actually went out, and submit these details against the same reference?'))return;
-      }else{
-        if(!values)return;
-        request_id=retainOpaqueIntent(key);
+      }else if(!values)return;
+      const dateReview=await api('/api/finance/desk',{cache:'no-store'});
+      const reviewed_host_date=dateReview.report?.business_date;
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(reviewed_host_date||''))
+        throw new Error('Hotel business date unavailable; no new expense submitted');
+      const acknowledge_other_date=values.business_date!==reviewed_host_date;
+      if(request_id||acknowledge_other_date){
+        const recovery=request_id?'No saved expense was found. Reuse that reference. ':'';
+        const warning=acknowledge_other_date?'Selected date '+values.business_date+' differs from hotel today '+reviewed_host_date+'. ':'';
+        if(!confirm(recovery+warning+'Confirm money actually went out on '+values.business_date+' and record this expense?'))return;
       }
-      const saved=await api('/api/finance/expenses',{method:'POST',body:JSON.stringify({...values,request_id})});
+      if(!request_id)request_id=retainOpaqueIntent(key);
+      const saved=await api('/api/finance/expenses',{method:'POST',body:JSON.stringify({...values,request_id,reviewed_host_date,acknowledge_other_date,expected_actor_id:actorId})});
       await completeExpense(saved,key,request_id,Boolean(saved.already_recorded));
     };
     // Serialize receipt recovery across tabs of this browser where Web Locks
@@ -1394,6 +1402,7 @@ expenseForm.oninput=()=>{if(!expenseBusy)$('#expense-message').replaceChildren()
 window.addEventListener('storage',event=>{if(event.key?.startsWith('fortledger.expense.pending.'))updateExpenseRecovery();});
 $('#expense-form').elements.namedItem('business_date').onchange=renderExpenseList;
 let closingPreparationRevision=0,closingReport=null,lastClosingReview='';
+let closingSaveBusy=false,closingAvailableDay='';
 function clearClosingPreparation(text=''){
   closingPreparationRevision++;
   closingReport=null;
@@ -1404,8 +1413,12 @@ function clearClosingPreparation(text=''){
 function showCashDifference(){
   const form=$('#daily-close-form'),fields=form.elements,output=$('#daily-close-difference');
   output.hidden=true;output.textContent='';
-  if(!closingReport||closingReport.business_date!==deskClosingDate.value||
-     form.querySelector('[type=submit]').disabled||!$('#home-closing').open)return false;
+  // The status read, ledger review and outstanding write are independent.
+  // A concurrent workspace refresh must never reopen a pending close.
+  const available=!closingSaveBusy&&closingAvailableDay===deskClosingDate.value&&
+    Boolean(closingReport&&closingReport.business_date===deskClosingDate.value)&&$('#home-closing').open;
+  form.querySelector('[type=submit]').disabled=!available;
+  if(!available)return false;
   const opening=draftPaise(fields.opening_cash.value),counted=draftPaise(fields.counted_cash.value);
   if(opening===null||counted===null)return false;
   const cash=closingReport.by_method.cash;
@@ -1417,8 +1430,8 @@ function showCashDifference(){
   output.hidden=false;
   return true;
 }
-async function renderDailyClosePreparation(snapshot){
-  if(!can('finance.read')||!$('#home-closing').open)return;
+async function renderDailyClosePreparation(snapshot,{duringSave=false}={}){
+  if((closingSaveBusy&&!duringSave)||!can('finance.read')||!$('#home-closing').open)return;
   const form=$('#daily-close-form');
   const day=deskClosingDate.value;
   if(!day){clearClosingPreparation('Choose a business date.');return;}
@@ -1481,18 +1494,18 @@ $('#home-closing').addEventListener('toggle',()=>{
   else clearClosingPreparation();
 });
 let dailyCloseRevision=0;
-async function renderDailyClose(){
+async function renderDailyClose({duringSave=false}={}){
+  if(closingSaveBusy&&!duringSave)return;
   const revision=++dailyCloseRevision;
   if(!can('finance.read'))return;
   const form=$('#daily-close-form');
   const day=form.elements.namedItem('business_date').value;
   const summary=$('#daily-close-summary');
-  const button=form.querySelector('[type=submit]');
-  summary.replaceChildren();summary.classList.remove('close-stale');summary.setAttribute('role','status');button.disabled=true;
+  summary.replaceChildren();summary.classList.remove('close-stale');summary.setAttribute('role','status');closingAvailableDay='';
   showCashDifference();
   if(!day)return;
   try{
-    const close=await api('/api/finance/closing?date='+encodeURIComponent(day));
+    const close=await api('/api/finance/closing?date='+encodeURIComponent(day),{cache:'no-store'});
     if(revision!==dailyCloseRevision||form.elements.namedItem('business_date').value!==day)return;
     const text=close.stale?
       'WARNING: Ledger changed after this close; owner must review new transactions.':
@@ -1536,12 +1549,12 @@ async function renderDailyClose(){
         }
       }
     }
-    button.disabled=true;
+    showCashDifference();
   }catch(error){
     if(revision!==dailyCloseRevision||form.elements.namedItem('business_date').value!==day)return;
     if(/No closing recorded/.test(error.message)){
       summary.append(label('p','No close recorded for this date.','muted'));
-      button.disabled=false;
+      closingAvailableDay=day;
       showCashDifference();
     }else summary.append(label('p',error.message,'muted'));
   }
@@ -1550,7 +1563,7 @@ $('#daily-close-form').onsubmit=async event=>{
   event.preventDefault();
   const form=event.currentTarget,message=$('#daily-close-message'),
     button=form.querySelector('[type=submit]');
-  if(button.disabled)return;
+  if(closingSaveBusy||button.disabled)return;
   if(!showCashDifference()){
     message.textContent='Check the date and cash amounts, then review the refreshed ledger.';
     void renderDailyClosePreparation();return;
@@ -1564,18 +1577,21 @@ $('#daily-close-form').onsubmit=async event=>{
   input.reviewed_methods=closingReport.by_method;
   input.acknowledge_discrepancy=form.elements.namedItem('acknowledge_discrepancy').checked;
   input.acknowledge_unrecorded=form.elements.namedItem('acknowledge_unrecorded').checked;
-  button.disabled=true;message.textContent='';
+  closingSaveBusy=true;showCashDifference();message.textContent='';
   const fields=Array.from(form.elements).filter(field=>field.name&&!field.disabled);
   fields.forEach(field=>field.disabled=true);
   try{
     await api('/api/finance/closing',{method:'POST',body:JSON.stringify(input)});
     delete form.dataset.pendingRequestId;
     message.textContent='Day closing recorded. Verify cash and electronic payments against actual records.';
-    await renderDailyClose();
+    await renderDailyClose({duringSave:true});
   }catch(error){
     message.textContent=error.message;
-    await Promise.all([renderDailyClose(),renderDailyClosePreparation()]);
-  }finally{fields.forEach(field=>field.disabled=false);}
+    await Promise.all([renderDailyClose({duringSave:true}),renderDailyClosePreparation(undefined,{duringSave:true})]);
+  }finally{
+    fields.forEach(field=>field.disabled=false);
+    closingSaveBusy=false;showCashDifference();
+  }
 };
 $('#daily-close-form').oninput=event=>{
   const form=event.currentTarget;
@@ -2763,11 +2779,11 @@ function directBody(form){
 }
 $('#draft-save').onclick=async()=>{
   const form=$('#invoice-form');
-  if(invoiceBookingId!==null||draftBusy)return;
+  if(invoiceBookingId!==null||draftBusy||form.querySelector('[type=submit]').dataset.busy==='true')return;
   const body=directBody(form);
   if(!body.guest_name.trim()){form.elements.guest_name.focus();form.elements.guest_name.reportValidity();return;}
   draftBusy=true;
-  $('#draft-save').disabled=true;
+  $('#draft-save').disabled=true;previewInvoice();
   $('#invoice-error').textContent='';
   try{
     const draft=await api('/api/invoices/drafts',{method:'POST',body:JSON.stringify({...activeDraft,body})});
@@ -2785,7 +2801,7 @@ $('#draft-save').onclick=async()=>{
       $('#draft-save').textContent='Save as new draft';
     }
   }
-  finally{draftBusy=false;$('#draft-save').disabled=false;}
+  finally{draftBusy=false;$('#draft-save').disabled=false;previewInvoice();}
 };
 async function closeInvoiceEditor(){
   if(draftBusy||$('#invoice-form [type=submit]').dataset.busy==='true')return;
@@ -2874,7 +2890,7 @@ function makeInvoiceLine(item={description:'',rooms:1,nights:1,rate:0}){
   ]){
     const field=label('label',title);
     const input=label('input');input.name=key;input.type=type;input.required=true;input.value=value;
-    if(type==='number'){input.min=key==='rate'?'0':'1';input.step=key==='rate'?'0.01':'1';}
+    if(type==='number'){input.min=key==='rate'?'0':'1';input.step=key==='rate'?'0.01':'1';if(key!=='rate')input.max=key==='rooms'?'7':'366';}
     if(key==='description'){input.maxLength=200;input.setAttribute('list','room-descriptions');}
     field.append(input);row.append(field);
   }
@@ -2888,11 +2904,7 @@ function readInvoiceLines(){
   ));
 }
 // Reuse the form values, with no HTTP calls or persisted invoice on each keystroke.
-function renderProformaPaper(lines,booking,paid,proposed){
-  const fields=$('#invoice-form').elements;
-  const guest=fields.guest_name.value.trim();
-  const checkin=booking?.checkin||fields.checkin.value;
-  const checkout=booking?.checkout||fields.checkout.value;
+function renderProformaPaper(details,paid){
   const page=$('#proforma-paper');
   page.replaceChildren(label('small','PROFORMA  /  PREVIEW'),
     label('h3',businessSettings?.hotel_name||'Garh Jaisal Haveli'));
@@ -2900,62 +2912,47 @@ function renderProformaPaper(lines,booking,paid,proposed){
     const row=label('div',undefined,'paper-row '+klass);
     row.append(label('span',name),label('strong',value));page.append(row);
   }
-  pair('Bill to',fields.bill_to.value.trim()||guest||'—');
-  if(fields.bill_to_address.value.trim())page.append(label('p',fields.bill_to_address.value.trim()));
-  pair('Guest',guest||'—');
-  pair('Stay',(checkin||'…')+' → '+(checkout||'…'));
+  pair('Bill to',details.bill_to);
+  if(details.bill_to_address)page.append(label('p',details.bill_to_address));
+  pair('Guest',details.guest_name);
+  pair('Stay',details.checkin+' → '+details.checkout);
   page.append(label('small','ACCOMMODATION'));
-  for(const line of lines){
-    const amount=Number(line.rooms)*Number(line.nights)*Math.round(Number(line.rate)*100);
-    pair((line.rooms||'—')+' × '+(line.description.trim()||'Room'),money(amount));
-    page.append(label('p',(line.nights||'—')+' night(s) × '+money(Math.round(Number(line.rate)*100))));
+  for(const line of details.lines){
+    pair(line.rooms+' × '+line.description,money(line.total_paise));
+    page.append(label('p',line.nights+' night(s) × '+money(line.rate_paise)));
   }
-  const base=Math.round(proposed*100/105);
   page.append(label('small','SUMMARY'));
-  pair('Taxable amount',money(base));
-  pair('GST included (5%)',money(proposed-base));
-  pair('Total',money(proposed));
-  pair('Advance',money(paid));
-  pair(paid>proposed?'Excess advance':'Balance due',money(Math.abs(proposed-paid)),'paper-due');
+  pair('Taxable amount',money(details.taxable_paise));
+  pair('GST included (5%)',money(details.gst_paise));
+  pair('Total',money(details.total_paise));
+  pair(invoiceBookingId===null?'Stated advance':'Advance',money(paid));
+  pair(paid>details.total_paise?'Excess advance':'Balance due',money(Math.abs(details.total_paise-paid)),'paper-due');
   page.append(label('p','Preview only. The PDF includes the property terms and configured payment details.'));
 }
 function previewInvoice(){
-  const lines=readInvoiceLines();
-  const total=lines.reduce((sum,l)=>sum+Number(l.rooms)*Number(l.nights)*Math.round(Number(l.rate)*100),0);
-  const invoice=$('#invoice-totals');
+  const form=$('#invoice-form'),invoice=$('#invoice-totals'),issue=form.querySelector('[type=submit]');
   const booking=bookings.find(b=>b.id===invoiceBookingId);
   const direct=invoiceBookingId===null;
-  const advance=$('#invoice-form').elements.advance;
-  const paid=direct?Math.round(Number(advance.value)*100):booking?.paid_paise||0;
-  const contracted=booking?.total_paise;
-  const proposed=total;
-  const valid=(!direct||(advance.validity.valid&&/^\d+(?:\.\d{1,2})?$/.test(advance.value||'0')))&&
-    Number.isSafeInteger(total)&&total>=0&&total<=1e11&&Number.isSafeInteger(paid)&&paid>=0&&
-    lines.every(l=>/^\d{1,3}$/.test(l.rooms)&&Number(l.rooms)>=1&&Number(l.rooms)<=7&&
-      /^\d{1,3}$/.test(l.nights)&&Number(l.nights)>=1&&Number(l.nights)<=366&&
-      /^\d+(?:\.\d{1,2})?$/.test(l.rate));
-  const stayNights=direct?directNights():booking?.nights;
-  let problem='';
-  if(!lines.length)problem='Add an accommodation line.';
-  else if(!valid)problem='Check the room count, nights, rate and advance.';
-  else if(!stayNights)problem=direct?'Choose a stay of 1 to 366 nights.':'Reopen the booking to check the stay dates.';
-  else if(lines.some(line=>Number(line.nights)>stayNights))problem='Line nights exceed the stay dates.';
-  else if(booking&&lines.some(line=>Number(line.rooms)>booking.rooms_count))problem='Line rooms exceed the booked room count.';
-  else if(direct&&proposed===0)problem='Enter a positive room rate.';
-  else if(direct&&paid>proposed)problem='Advance exceeds total.';
-  else if(!direct&&proposed!==contracted)problem='Must equal booked stay '+money(contracted);
-  if(valid&&lines.length){
-    renderProformaPaper(lines,booking,paid,proposed);
-    const status=problem||(direct?'GST included '+money(proposed-Math.round(proposed*100/105)):'Matches booking');
-    invoice.textContent=lines.length+' line(s) · Total '+money(proposed)+
-      ' · Advance '+money(paid)+' · Due '+money(Math.max(0,proposed-paid))+' · '+status;
-  }else{
-    $('#proforma-paper').textContent='Enter rooms, nights and a nightly rate to see the preview.';
-    invoice.textContent=problem;
+  try{
+    const body=directBody(form);
+    if(direct&&form.elements.advance.validity.badInput)throw new Error('Enter a valid stated advance.');
+    if(!direct&&!booking)throw new Error('Booked stay unavailable. Reopen the invoice editor.');
+    const details=direct?normalizeDirectInvoiceInput(body):normalizeInvoiceInput(body,booking);
+    const paid=direct?details.paid_paise:booking.paid_paise||0;
+    if(!direct&&(!Number.isSafeInteger(booking.total_paise)||details.total_paise!==booking.total_paise))
+      throw new Error('Must equal booked stay '+money(booking.total_paise));
+    renderProformaPaper(details,paid);
+    invoice.textContent=details.lines.length+' line(s) · Total '+money(details.total_paise)+
+      ' · Advance '+money(paid)+' · Due '+money(Math.max(0,details.total_paise-paid))+
+      (direct?' · GST included '+money(details.gst_paise):' · Matches booking');
+    issue.disabled=draftBusy||issue.dataset.busy==='true';
+    return !issue.disabled;
+  }catch(error){
+    $('#proforma-paper').textContent='Preview unavailable: '+error.message;
+    invoice.textContent=error.message;
+    issue.disabled=true;
+    return false;
   }
-  const issue=$('#invoice-form').querySelector('[type=submit]');
-  issue.disabled=Boolean(problem)||issue.dataset.busy==='true';
-  return !issue.disabled;
 }
 function createInvoice(booking){
   const existing=invoices.find(x=>x.booking_id===booking.id);
@@ -3195,7 +3192,7 @@ async function paymentAction(values){
   message.textContent='';
   let saved=false,recovered=false;
   try{
-    const key=paymentIntentKey(bookingId);
+    const actorId=currentUser.id,key=paymentIntentKey(bookingId);
     const run=async()=>{
       let request_id=localStorage.getItem(key);
       if(request_id){
@@ -3232,7 +3229,7 @@ async function paymentAction(values){
       const receipt=await api('/api/bookings/'+bookingId+'/payments',{
         method:'POST',body:JSON.stringify({amount,method,request_id,
           expected_due_paise:booking.due_paise,expected_paid_paise:booking.paid_paise,
-          expected_total_paise:booking.total_paise,acknowledge_overpayment:overpayment})
+          expected_total_paise:booking.total_paise,acknowledge_overpayment:overpayment,expected_actor_id:actorId})
       });
       acknowledgeOpaqueIntent(key,request_id);saved=true;
       if(receipt.already_recorded){
@@ -4867,7 +4864,7 @@ function pendingCombinedId(id){
 }
 const retryableCombined=new Map();
 function combinedState(id){
-  const key='combined:'+id,reference=pendingCombinedId(id);
+  const key='combined:'+currentUser?.id+':'+id,reference=pendingCombinedId(id);
   const saved=pendingFolioSettlements.get(key);
   const pending=reference&&saved?.body.request_id===reference?saved:null;
   const review=pending?pendingCombinedReviews.get(key):reviewedFolio;
@@ -4878,7 +4875,7 @@ function combinedState(id){
 function updateCombinedButton(){
   const button=$('#folio-combined');
   const {key,reference,pending,review,check}=combinedState(activeFolioBooking);
-  const accommodationPending=!reference&&hasPendingPayment(activeFolioBooking);
+  const accommodationPending=!check&&hasPendingPayment(activeFolioBooking);
   button.disabled=accommodationPending||combinedInFlight.has(key)||!review||
     (!check&&!pending&&(review.combined_due_paise===0||review.status==='cancelled'||Boolean(review.invoice_discrepancy)));
   button.textContent=check?'Check original settlement':accommodationPending?'Recover pending accommodation payment first':
@@ -4895,9 +4892,9 @@ function folioSettlementIntent(key,details){
   return body;
 }
 async function refreshFolio(){
-  const bookingId=activeFolioBooking,revision=++folioRefreshRevision;
+  const bookingId=activeFolioBooking,actorId=currentUser?.id,revision=++folioRefreshRevision;
   const data=await api('/api/bookings/'+bookingId+'/folio');
-  if(activeFolioBooking!==bookingId||revision!==folioRefreshRevision)return;
+  if(activeFolioBooking!==bookingId||revision!==folioRefreshRevision||currentUser?.id!==actorId)return;
   reviewedFolio=data;
   $('#folio-name').textContent=data.guest_name;
   $('#folio-summary').textContent='Accommodation due '+money(data.accommodation.due_paise)+
@@ -4923,10 +4920,12 @@ async function refreshFolio(){
     const button=label('button',bill.settlement_id?'Paid':'Settle separately','secondary');
     button.disabled=Boolean(bill.settlement_id);
     button.onclick=async()=>{
+      if(currentUser?.id!==actorId||activeFolioBooking!==bookingId)return;
+      if(pendingCombinedId(bookingId)){$('#folio-message').textContent='Recover the pending combined settlement before recording a separate food payment.';return;}
       if(!confirm('Record separate payment of '+money(bill.total_paise)+' for food bill #'+bill.id+'?'))return;
       try{
-        const bookingId=activeFolioBooking,key='room:'+bookingId+':'+bill.id;
-        const body=folioSettlementIntent(key,{method:$('#folio-method').value});
+        const key='room:'+actorId+':'+bookingId+':'+bill.id;
+        const body=folioSettlementIntent(key,{method:$('#folio-method').value,expected_actor_id:actorId});
         const result=await api('/api/bookings/'+bookingId+'/folio/room-bills/'+bill.id+'/settle',{
           method:'POST',body:JSON.stringify(body)});
         pendingFolioSettlements.delete(key);
@@ -4982,10 +4981,10 @@ async function refreshSavedCombined(bookingId){
   }
 }
 $('#folio-combined').onclick=async()=>{
-  const message=$('#folio-message'),bookingId=activeFolioBooking,key='combined:'+bookingId;
+  const message=$('#folio-message'),bookingId=activeFolioBooking,actorId=currentUser?.id,key='combined:'+actorId+':'+bookingId;
   if(combinedInFlight.has(key))return;
   const {reference,pending,review,check}=combinedState(bookingId);
-  if(!reference&&hasPendingPayment(bookingId)){message.textContent='Close the folio and recover the pending accommodation payment before recording a new combined settlement.';return;}
+  if(hasPendingPayment(bookingId)&&!reference){message.textContent='Close the folio and recover the pending accommodation payment before recording a new combined settlement.';return;}
   if(!review||review.booking_id!==bookingId)return;
   const storageKey=combinedIntentKey(bookingId),lock=paymentIntentKey(bookingId);
   if(check){
@@ -4993,7 +4992,7 @@ $('#folio-combined').onclick=async()=>{
     try{
       await withOpaqueIntent(lock,async()=>{
         const {receipt}=await api('/api/bookings/'+bookingId+'/folio/settle-combined/'+encodeURIComponent(reference));
-        if(activeFolioBooking!==bookingId||reference!==pendingCombinedId(bookingId))return;
+        if(activeFolioBooking!==bookingId||currentUser?.id!==actorId||reference!==pendingCombinedId(bookingId))return;
         if(receipt){
           acknowledgeOpaqueIntent(storageKey,reference);
           message.textContent='Original combined settlement recovered. Room '+money(receipt.accommodation_paid_paise)+
@@ -5016,7 +5015,7 @@ $('#folio-combined').onclick=async()=>{
     method:$('#folio-method').value,
     accommodation_method:$('#folio-accommodation-method').value,
     bank_reference:$('#folio-bank-reference').value.trim(),
-    review_token:review.review_token
+    review_token:review.review_token,expected_actor_id:actorId
   };
   if(!pending&&details.accommodation_method==='bank'&&!/^[A-Za-z0-9/_ .-]{5,80}$/.test(details.bank_reference)){
     message.textContent='Bank transfer needs a reference (5–80 characters) for reconciliation.';return;
@@ -5056,13 +5055,13 @@ $('#folio-combined').onclick=async()=>{
     await refreshSavedCombined(bookingId);
   }catch(e){
     if(e.httpStatus===409&&e.code==='FOLIO_REVIEW_STALE'){
-      // Only the server's explicit no-write conflict releases this request.
-      acknowledgeOpaqueIntent(storageKey,pendingFolioSettlements.get(key)?.body.request_id);
+      // Retain the identity until a fresh explicit review: a previously delayed request may still complete.
+      const retained=pendingFolioSettlements.get(key)?.body.request_id;
       pendingFolioSettlements.delete(key);pendingCombinedReviews.delete(key);
       if(activeFolioBooking===bookingId){
         message.textContent=e.message+' Confirm the new split before attempting another settlement.';
         reviewedFolio=null;
-        try{await refreshFolio();}catch{message.textContent+=' Refresh failed. Reopen the folio to review.';}
+        try{await refreshFolio();if(retained&&reviewedFolio?.combined_due_paise>0)retryableCombined.set(key,{reference:retained,review:reviewedFolio});}catch{message.textContent+=' Refresh failed. Reopen the folio to review.';}
       }
     }else if(activeFolioBooking===bookingId){
       message.textContent='Payment outcome not confirmed: '+e.message+

@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {openDatabase} from '../src/database.js';
 import {createApp} from '../src/server.js';
-import {normalizeInvoiceInput} from '../src/invoice-lines.js';
+import {normalizeInvoiceInput,normalizeDirectInvoiceInput} from '../src/invoice-lines.js';
+import {directProforma} from '../src/invoices.js';
+import {FIXED_TERMS} from '../src/terms.js';
 
 const booking={guest_name:'Synthetic group',company_name:'Example Agency',checkin:'2026-12-01',checkout:'2026-12-02',
   rooms_count:2,category:'Unassigned',meal_plan:'CP',nightly_rate:4500,amount_paid:4500};
@@ -52,4 +54,41 @@ test('line validation rejects missing details, invalid money and oversized item 
   assert.throws(()=>normalizeInvoiceInput(input([{description:'',rooms:1,nights:1,rate:4500}]),seed),/required/);
   assert.throws(()=>normalizeInvoiceInput(input([{description:'Test',rooms:8,nights:1,rate:4500}]),seed),/room quantity/);
   assert.throws(()=>normalizeInvoiceInput(input([{description:'Test',rooms:1,nights:0,rate:4500}]),seed),/night quantity/);
+});
+
+test('direct browser calculation is the exact server PDF snapshot, with odd paise and no ledger posting',()=>{
+  const db=openDatabase(':memory:');
+  const input={guest_name:'Synthetic group',bill_to:'Example Agency',checkin:'2027-12-01',checkout:'2027-12-03',advance:'4500.01',
+    lines:[{description:'First CP',rooms:'1',nights:'2',rate:'4500.25'},
+      {description:'Second CP',rooms:'1',nights:'1',rate:'6900.01'}]};
+  try{
+    const preview=normalizeDirectInvoiceInput(input);
+    const actual=directProforma(db,input);
+    assert.deepEqual(actual.lines,preview.lines);
+    assert.equal(preview.total_paise,1590051);
+    assert.equal(preview.paid_paise,450001);
+    assert.equal(preview.due_paise,1140050);
+    assert.equal(preview.taxable_paise+preview.gst_paise,preview.total_paise);
+    for(const k of ['total_paise','taxable_paise','gst_paise','paid_paise','due_paise'])
+      assert.equal(actual[k],preview[k]);
+    assert.deepEqual(actual.terms,FIXED_TERMS);
+    assert.match(actual.number,/^PF-\d{8}-[A-F0-9]{10}$/);
+    for(const [change,reason] of [
+      [{checkout:'2027-02-30'},/Invalid dates/],
+      [{checkout:input.checkin},/Checkout must be after check-in/],
+      [{advance:'15900.52'},/Advance exceeds/],
+      [{advance:'-1'},/Stated advance/],
+      [{lines:[{...input.lines[0],rate:'4500.001'}]},/Line 1 rate/],
+      [{lines:[{...input.lines[0],nights:3}]},/Line nights exceed/],
+      [{lines:[{...input.lines[0],rate:'0'}]},/positive room rate/],
+      [{lines:[{...input.lines[0],rate:'99999999999999.00'}]},/range|high/]
+    ]){
+      const invalid={...input,...change};
+      assert.throws(()=>normalizeDirectInvoiceInput(invalid),reason);
+      assert.throws(()=>directProforma(db,invalid),reason);
+    }
+    for(const table of ['bookings','payments','invoices','expenses','direct_proforma_drafts'])
+      assert.equal(db.prepare('SELECT COUNT(*) n FROM '+table).get().n,0);
+    assert.equal(db.prepare('SELECT last_number FROM invoice_sequence WHERE id=1').get().last_number,0);
+  }finally{db.close();}
 });

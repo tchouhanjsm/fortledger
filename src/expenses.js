@@ -36,7 +36,7 @@ export function expenseDate(value){
     throw new Error('Use a valid YYYY-MM-DD expense date');
   return value;
 }
-export function recordExpense(db,input,actor){
+export function recordExpense(db,input,actor,{hostDate,requireDateReview=false}={}){
   if(!actor||!input||typeof input!=='object'||Array.isArray(input))throw new Error('Invalid expense details');
   const business_date=expenseDate(input.business_date);
   const category=input.category,method=input.method;
@@ -61,6 +61,17 @@ export function recordExpense(db,input,actor){
         existing.payee!==payee||existing.note!==note||existing.department!==department)
         throw new Error('Expense request ID already used with different details');
       return {...existing,already_recorded:true};
+    }
+    // Old tabs cannot silently post a stale automatic date after host midnight.
+    // Committed request replay above remains independent of the current day.
+    if(requireDateReview||input.reviewed_host_date!==undefined){
+      const today=expenseDate(hostDate());
+      if(input.reviewed_host_date!==today){
+        const error=new Error('Hotel business date changed or was not reviewed. Refresh and review the expense date; nothing was recorded.');
+        error.code='STALE_EXPENSE_DATE';throw error;
+      }
+      if(business_date!==today&&input.acknowledge_other_date!==true)
+        throw new Error('Confirm the selected expense date differs from the current hotel business date.');
     }
     const inserted=db.prepare(`INSERT INTO expenses
       (business_date,category,amount_paise,method,payee,note,request_id,actor_id,actor_username,department)
