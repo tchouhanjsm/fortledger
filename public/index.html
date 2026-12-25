@@ -743,6 +743,12 @@
     <section id="proforma-paper" aria-label="Proforma preview"></section>
   </details>
   </div><p id="draft-status" role="status"></p><p id="invoice-error" role="alert"></p>
+  <section id="draft-recovery" class="form-preview" hidden aria-label="Earlier draft save">
+    <p id="draft-recovery-message" role="status" aria-live="polite"></p>
+    <button type="button" id="draft-recover" class="secondary">Check earlier draft</button>
+    <button type="button" id="draft-use-recovered" class="secondary" hidden>Open recovered draft</button>
+    <button type="button" id="draft-keep-separate" class="secondary" hidden>Acknowledge and keep separate draft</button>
+  </section>
   <div class="dialog-actions"><button id="cancel-invoice" type="button" class="secondary">Cancel</button><button type="button" id="draft-save" class="secondary" hidden>Save draft</button><button type="submit" class="primary">Issue proforma PDF</button></div>
   </form></dialog>
 <dialog id="folio-dialog" aria-labelledby="folio-name"><div class="dialog-heading"><div><span class="eyebrow">GUEST FOLIO</span><h2 id="folio-name">Guest settlement</h2></div><button id="close-folio" type="button" class="icon-btn" aria-label="Close">×</button></div>

@@ -39,7 +39,7 @@ import {configuredLanPrinter,saveLanPrinterSettings,printerDiagnosticRequest,
 import {runPrinterSelfTest} from './epson-diagnostic-slip.js';
 import { openDatabase, assertAvailability } from './database.js';
 import { bookingTotals, nightsBetween, toPaise } from './finance.js';
-import { directProforma,createProforma,getBookingProforma,getInvoice,listInvoices,listDirectDrafts,getDirectDraft,saveDirectDraft } from './invoices.js';
+import { directProforma,createProforma,getBookingProforma,getInvoice,listInvoices,listDirectDrafts,getDirectDraft,findDirectDraftRequest,saveDirectDraft } from './invoices.js';
 import { streamProformaPdf } from './invoice-pdf.js';
 import { getBusinessSettings,updateBusinessSettings } from './business-settings.js';
 import {importMenuCsv,planMenuImport,listMenu,listMenuForManagement,setMenuItemAvailability,updateMenuItemPrice,createRestaurantBill,restaurantBillRequest,listRestaurantBills,linkManualRoomCharge} from './restaurant.js';
@@ -712,15 +712,24 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
   });
   app.get('/api/invoices',(_req,res)=>res.json(listInvoices(db)));
   app.get('/api/invoices/drafts',(_req,res)=>res.json(listDirectDrafts(db)));
+  app.get('/api/invoices/drafts/request/:requestId',(req,res,next)=>{
+    try{res.set('Cache-Control','no-store').json({draft:findDirectDraftRequest(db,req.params.requestId,req.actor)});}
+    catch(error){next(error);}
+  });
   app.get('/api/invoices/drafts/:id',(req,res)=>{
     const draft=getDirectDraft(db,req.params.id);
     if(!draft)return res.status(404).json({error:'Draft not found'});
     res.json(draft);
   });
-  app.post('/api/invoices/drafts',(req,res)=>{
-    const draft=saveDirectDraft(db,req.body);
-    if(!draft)return res.status(409).json({error:'Draft changed or unavailable. Reopen it or save your work as a copy.'});
-    res.status(req.body.id==null?201:200).json(draft);
+  app.post('/api/invoices/drafts',(req,res,next)=>{
+    try{
+      const draft=saveDirectDraft(db,req.body,{actor:req.actor,requireRequest:Boolean(authRecord)});
+      if(!draft)return res.status(409).json({error:'Draft changed or unavailable. Reopen it or save your work as a copy.'});
+      res.status(req.body.id==null&&!draft.already_recorded?201:200).json(draft);
+    }catch(error){
+      if(error.code==='DRAFT_REQUEST_MISMATCH')return res.status(409).json({error:error.message,code:error.code});
+      next(error);
+    }
   });
   app.post('/api/invoices/direct/pdf',(req,res,next)=>{
     try{

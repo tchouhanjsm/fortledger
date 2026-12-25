@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
 import {openDatabase} from '../src/database.js';
 import {createApp} from '../src/server.js';
 import {createPasswordRecord} from '../src/auth.js';
@@ -88,7 +89,7 @@ test('front desk can manage bookings, not refunds or hotel admin settings',async
     assert.equal((await request('/api/invoices/drafts')).status,200);
     const saved=await fetch(base+'/api/invoices/drafts',{method:'POST',
       headers:{Cookie:cookie,'Content-Type':'application/json'},
-      body:JSON.stringify({body:{guest_name:'Draft guest'}})});
+      body:JSON.stringify({body:{guest_name:'Draft guest'},request_id:randomUUID(),expected_actor_id:(await (await request('/api/me')).json()).id})});
     assert.equal(saved.status,201);
     assert.equal((await request('/api/invoices/drafts/'+(await saved.json()).id)).status,200);
     assert.equal((await request('/api/restaurant/menu')).status,403);
