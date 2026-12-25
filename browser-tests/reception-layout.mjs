@@ -56,6 +56,32 @@ try{
     await checkFields('#booking-form');
     await page.keyboard.press('Escape');
   }
+  // Compact viewport (also approximates a short landscape/keyboard area):
+  // the actual focused input must be tappable above fixed mobile navigation.
+  for(const [width,height] of [[360,480],[360,640],[390,844]]){
+    await page.setViewportSize({width,height});
+    await page.goto(home);await page.waitForSelector('#desk-pay');
+    await page.click('#desk-pay');
+    await page.waitForFunction(()=>{
+      const field=document.querySelector('#expense-amount');
+      const box=field.getBoundingClientRect();
+      const nav=document.querySelector('#mobile-shortcuts').getBoundingClientRect();
+      return document.activeElement===field&&box.top>=0&&box.bottom<=nav.top;
+    });
+    await page.click('#desk-invoice');
+    assert.equal(await page.evaluate(()=>document.activeElement.name),'checkout');
+    // Date controls may expose more than one native keyboard tab stop.
+    const visited=[];
+    for(let i=0;i<8;i++){
+      visited.push(await page.evaluate(()=>document.activeElement.name));
+      if(visited.at(-1)==='guest_name')break;
+      await page.keyboard.press('Tab');
+    }
+    assert.ok(visited.includes('guest_name'),'Forward tab reaches guest from required checkout');
+    await page.keyboard.press('Escape');
+    await page.locator('#invoice-dialog').waitFor({state:'hidden'});
+  }
+  await page.setViewportSize({width:390,height:844});
   await page.goto(home);
   for(const filter of ['in_house','arrivals','departures','outstanding']){
     await page.locator('#home-kpis button').nth(['in_house','arrivals','departures','outstanding'].indexOf(filter)).click();

@@ -827,8 +827,16 @@ function renderDeskActions(){
   if(can('finance.write'))action('desk-pay','Pay money','Record an expense or print a voucher',()=>{
     const panel=$('#home-expenses');
     panel.open=true;
-    $('#expense-amount').focus({preventScroll:true});
+    const amount=$('#expense-amount');
+    amount.focus({preventScroll:true});
     panel.scrollIntoView({block:'start'});
+    // A short phone viewport can place the focused field beneath fixed navigation.
+    // Keep the date/category in view when possible; otherwise reveal the amount.
+    const nav=$('#mobile-shortcuts');
+    const lowerEdge=Math.min(window.innerHeight,
+      nav.getClientRects().length?nav.getBoundingClientRect().top:window.innerHeight);
+    const field=amount.getBoundingClientRect();
+    if(field.top<0||field.bottom>lowerEdge)amount.scrollIntoView({block:'center'});
   });
   if(can('invoices.write')&&canVisitView('invoices'))
     action('desk-invoice','Create proforma','Download without booking',openDirectProforma);
@@ -2863,7 +2871,9 @@ function openDirectProforma(draft=null,copy=false){
   if(!$('#invoice-line-list').childElementCount)makeInvoiceLine({description:'',rooms:1,nights:1,rate:''});
   savedProforma=JSON.stringify(directBody(form));
   $('#invoice-dialog').showModal();
-  form.elements.guest_name.focus();
+  // New proformas have a default check-in but require an empty checkout.
+  // Start there so keyboard entry progresses through the form without backtracking.
+  (form.elements.checkout.value?form.elements.guest_name:form.elements.checkout).focus();
 }
 $('#direct-proforma').onclick=openDirectProforma;
 async function downloadDirectProforma(form,body){
