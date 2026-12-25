@@ -150,7 +150,7 @@ export function requiredPermission(method,path){
     if(/^\/bookings\/\d+\/folio\/adjustments$/.test(path))
       return method==='POST'?'folio.adjust':null;
     if(/\/folio/.test(path))return method==='GET'?'folio.read':'folio.write';
-    if(/\/proforma$/.test(path))return 'invoices.write';
+    if(/^\/bookings\/\d+\/proforma$/.test(path))return method==='GET'?'invoices.read':method==='POST'?'invoices.write':null;
   }
   if(path.startsWith('/bookings'))return method==='GET'?'bookings.read':'bookings.write';
   return null; // fail closed for staff on new endpoints

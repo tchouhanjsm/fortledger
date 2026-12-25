@@ -48,6 +48,31 @@ async function fixture(run){
       pdf:async id=>{const response=await fetch(base+'/api/invoices/'+id+'/pdf',{headers:{Cookie:owner}});assert.equal(response.status,200);return Buffer.from(await response.arrayBuffer());}});
   }finally{await new Promise(resolve=>server.close(resolve));db.close();}
 }
+
+// Compare actual visible content, not PDFKit's regenerated metadata. File
+// paths are portable to Windows Poppler; only ENOENT skips extraction.
+function assertOriginalPdfUnchanged(originalPdf,afterPdf,expected){
+  assert.equal(originalPdf.subarray(0,5).toString(),'%PDF-');
+  assert.equal(afterPdf.subarray(0,5).toString(),'%PDF-');
+  const pdfDir=mkdtempSync(join(tmpdir(),'fortledger-proforma-review-'));
+  try{
+    const extract=(name,pdfBuffer)=>{
+      const input=join(pdfDir,name+'.pdf'),output=join(pdfDir,name+'.txt');
+      writeFileSync(input,pdfBuffer);
+      const result=spawnSync('pdftotext',['-enc','UTF-8',input,output],{encoding:'utf8'});
+      if(result.error?.code==='ENOENT')return null;
+      if(result.error)throw result.error;
+      assert.equal(result.status,0,'pdftotext '+name+' failed: '+(result.stderr||result.stdout||result.signal||'no diagnostic'));
+      return readFileSync(output);
+    };
+    const originalText=extract('original',originalPdf);
+    if(originalText!==null){
+      const afterText=extract('after',afterPdf);
+      assert.deepEqual(afterText,originalText);
+      assert.match(afterText.toString(),expected);
+    }
+  }finally{rmSync(pdfDir,{recursive:true,force:true});}
+}
 test('ordinary concurrent booking editors cannot silently overwrite another edit or a newly recorded advance',()=>fixture(async({db,request,owner,manager,desk,current,create,change,review})=>{
   const guest=await request('/api/guests','POST',{name:'Synthetic returning guest'},desk);
   assert.equal(guest.status,201);
@@ -125,7 +150,7 @@ test('category-only issued proforma permits only reviewed additions to physical 
   assert.equal((await request('/api/rooms/5','PATCH',{name:'Synthetic alternate room',category:'Other category'},owner)).status,200);
   const id=await create(booking('Synthetic category group','2027-01-09','2027-01-10',[],1500,3));
   const beforeInvoice=await current(id);assert.equal(beforeInvoice.edit_mode,'edit');
-  const issued=await request('/api/bookings/'+id+'/proforma','POST',{},owner);
+  const issued=await request('/api/bookings/'+id+'/proforma','POST',{expected_edit_token:(await current(id)).edit_review_token,expected_actor_id:0},owner);
   assert.equal(issued.status,201);assert.equal(issued.data.snapshot.room_name,null);
   const invoiceId=issued.data.id;
   const documents=()=>({invoices:db.prepare('SELECT * FROM invoices ORDER BY id').all(),
@@ -164,46 +189,22 @@ test('category-only issued proforma permits only reviewed additions to physical 
   assert.equal(folio.status,200);assert.equal(folio.data.combined_due_paise,1200000);
   assert.deepEqual(documents(),before);
   const afterPdf=await pdf(invoiceId);
-  // PDFKit may regenerate creation metadata; compare visible text when Poppler
-  // is installed, in addition to the portable exact snapshot assertion above.
-  // Use actual file paths instead of binary stdin/stdout, which is not
-  // portable across Windows Poppler builds. Only a missing executable skips
-  // extraction; an installed utility must successfully read both PDFs.
-  assert.equal(originalPdf.subarray(0,5).toString(),'%PDF-');
-  assert.equal(afterPdf.subarray(0,5).toString(),'%PDF-');
-  const pdfDir=mkdtempSync(join(tmpdir(),'fortledger-category-proforma-'));
-  try{
-    const extract=(name,pdfBuffer)=>{
-      const input=join(pdfDir,name+'.pdf'),output=join(pdfDir,name+'.txt');
-      writeFileSync(input,pdfBuffer);
-      const result=spawnSync('pdftotext',['-enc','UTF-8',input,output],{encoding:'utf8'});
-      if(result.error?.code==='ENOENT')return null;
-      if(result.error)throw result.error;
-      assert.equal(result.status,0,'pdftotext '+name+' failed: '+(result.stderr||result.stdout||result.signal||'no diagnostic'));
-      return readFileSync(output);
-    };
-    const originalText=extract('original',originalPdf);
-    if(originalText!==null){
-      const afterText=extract('after',afterPdf);
-      assert.deepEqual(afterText,originalText);
-      assert.match(afterText.toString(),/Unassigned - CP basis/);
-    }
-  }finally{rmSync(pdfDir,{recursive:true,force:true});}
+  assertOriginalPdfUnchanged(originalPdf,afterPdf,/Unassigned - CP basis/);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM operation_audit WHERE action='booking.updated' AND entity_id=?").get(id).n,3);
   const single=await create(booking('Synthetic single category','2027-01-20','2027-01-21',[],0,1));
-  assert.equal((await request('/api/bookings/'+single+'/proforma','POST',{},owner)).status,201);
+  assert.equal((await request('/api/bookings/'+single+'/proforma','POST',{expected_edit_token:(await current(single)).edit_review_token,expected_actor_id:0},owner)).status,201);
   const singleView=await current(single);
   assert.equal((await change(single,body(singleView,[4],ownerId),owner)).status,200);
   assert.deepEqual([(await current(single)).room_ids,(await current(single)).room_id],[[4],4]);
   const custom=await create(booking('Synthetic named description','2027-02-01','2027-02-02',[],0,1));
-  assert.equal((await request('/api/bookings/'+custom+'/proforma','POST',{lines:[{description:'Named physical room promise',rooms:1,nights:1,rate:4500}]},owner)).status,201);
+  assert.equal((await request('/api/bookings/'+custom+'/proforma','POST',{expected_edit_token:(await current(custom)).edit_review_token,expected_actor_id:0,lines:[{description:'Named physical room promise',rooms:1,nights:1,rate:4500}]},owner)).status,201);
   assert.equal((await current(custom)).edit_mode,'locked');
   assert.equal((await change(custom,body(await current(custom),[1],ownerId),owner)).status,400);
   const named=await create(booking('Synthetic already named room','2027-02-03','2027-02-04',[1]));
-  assert.equal((await request('/api/bookings/'+named+'/proforma','POST',{},owner)).status,201);
+  assert.equal((await request('/api/bookings/'+named+'/proforma','POST',{expected_edit_token:(await current(named)).edit_review_token,expected_actor_id:0},owner)).status,201);
   assert.equal((await current(named)).edit_mode,'locked');
   const cancelled=await create(booking('Synthetic cancelled category','2027-02-05','2027-02-06',[],0,1));
-  assert.equal((await request('/api/bookings/'+cancelled+'/proforma','POST',{},owner)).status,201);
+  assert.equal((await request('/api/bookings/'+cancelled+'/proforma','POST',{expected_edit_token:(await current(cancelled)).edit_review_token,expected_actor_id:0},owner)).status,201);
   assert.equal((await status(cancelled,'cancelled')).status,200);
   assert.equal((await change(cancelled,body(await current(cancelled),[1],ownerId),owner)).status,400);
 }));
@@ -218,3 +219,51 @@ test('ambiguous older or malformed proforma snapshots fail closed without breaki
     assert.equal(bookingEditMode(db,row,[]),'locked');
   }
 });
+
+test('authenticated booking proforma requires exact reviewed booking and paid state, recovers one immutable original',()=>fixture(async({db,request,owner,manager,desk,cashier,current,create,change,review,pdf})=>{
+  const id=await create({...booking('Synthetic proforma guest','2027-03-01','2027-03-02',[1],1500),company_name:'Original company'});
+  const route='/api/bookings/'+id+'/proforma';
+  const initial=await current(id);
+  const managerId=(await request('/api/me','GET',undefined,manager)).data.id;
+  const deskId=(await request('/api/me','GET',undefined,desk)).data.id;
+  const reviewInput=(row,actorId,recipient)=>({expected_edit_token:row.edit_review_token,expected_actor_id:actorId,
+    guest_name:row.guest_name,bill_to:recipient,bill_to_address:'Synthetic company address',
+    lines:[{description:'Synthetic '+recipient,rooms:row.rooms_count,nights:row.nights,rate:row.nightly_rate_paise/100}]});
+  assert.equal((await request(route,'GET',undefined,manager)).data.invoice,null);
+  assert.equal((await request(route,'GET',undefined,cashier)).status,403);
+  assert.equal((await request(route,'POST',{},manager)).status,409);
+  assert.equal((await request(route,'POST',reviewInput(initial,deskId,'Wrong operator'),manager)).status,409);
+  assert.equal((await request('/api/bookings/'+id+'/payments','POST',{amount:500,method:'cash',request_id:randomUUID(),
+    expected_due_paise:initial.due_paise,expected_paid_paise:initial.paid_paise,expected_total_paise:initial.total_paise},desk)).status,201);
+  const stalePaid=await request(route,'POST',reviewInput(initial,managerId,'Stale amount'),manager);
+  assert.equal(stalePaid.status,409);assert.equal(stalePaid.data.code,'STALE_PROFORMA_REVIEW');
+  const afterPayment=await current(id);
+  assert.equal((await change(id,review(afterPayment,{checkin:'2027-03-02',checkout:'2027-03-04',nightly_rate:5000}),desk)).status,200);
+  const staleContract=await request(route,'POST',reviewInput(afterPayment,managerId,'Stale dates'),manager);
+  assert.equal(staleContract.status,409);assert.equal(staleContract.data.code,'STALE_PROFORMA_REVIEW');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM invoices').get().n,0);
+  assert.equal(db.prepare('SELECT last_number FROM invoice_sequence').get().last_number,0);
+  const latest=await current(id),payments=db.prepare('SELECT * FROM payments ORDER BY id').all();
+  const [left,right]=await Promise.all([
+    request(route,'POST',reviewInput(latest,managerId,'Manager recipient'),manager),
+    request(route,'POST',reviewInput(latest,deskId,'Desk recipient'),desk)
+  ]);
+  assert.deepEqual([left.status,right.status].sort(),[200,201]);
+  const issued=left.status===201?left.data:right.data,recovered=left.status===200?left.data:right.data;
+  assert.equal(recovered.already_existed,true);assert.equal(issued.already_existed,false);
+  assert.equal(recovered.id,issued.id);assert.deepEqual(recovered.snapshot,issued.snapshot);
+  assert.deepEqual([issued.snapshot.checkin,issued.snapshot.checkout,issued.snapshot.total_paise,issued.snapshot.paid_paise,issued.snapshot.due_paise],
+    ['2027-03-02','2027-03-04',1000000,200000,800000]);
+  const snapshot=db.prepare('SELECT * FROM invoices WHERE id=?').get(issued.id),originalPdf=await pdf(issued.id);
+  // A lost response and changed retry can only retrieve the original.
+  const changedRetry=await request(route,'POST',reviewInput(initial,managerId,'Never issued revised recipient'),manager);
+  assert.equal(changedRetry.status,200);assert.equal(changedRetry.data.already_existed,true);
+  assert.deepEqual(changedRetry.data.snapshot,issued.snapshot);
+  const lookup=await request(route,'GET',undefined,owner);
+  assert.equal(lookup.data.invoice.id,issued.id);assert.deepEqual(lookup.data.invoice.snapshot,issued.snapshot);
+  assert.deepEqual(db.prepare('SELECT * FROM invoices WHERE id=?').get(issued.id),snapshot);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM invoices').get().n,1);
+  assert.equal(db.prepare('SELECT last_number FROM invoice_sequence').get().last_number,1);
+  assert.deepEqual(db.prepare('SELECT * FROM payments ORDER BY id').all(),payments);
+  assertOriginalPdfUnchanged(originalPdf,await pdf(issued.id),new RegExp(issued.snapshot.bill_to));
+}));
