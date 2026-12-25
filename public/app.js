@@ -199,7 +199,9 @@ async function api(url,options={}){
   const data=await response.json();
   if(response.status===401&&url!=='/api/auth/status'){window.location.href='/login.html';throw new Error('Login required');}
   if(!response.ok){
-    const error=new Error(data.error||'Request failed');error.httpStatus=response.status;error.code=data.code;throw error;
+    const error=new Error(data.error||'Request failed');error.httpStatus=response.status;error.code=data.code;
+    if(data.code==='REVIEW_VENDOR_PAYMENT')error.voucher=data.voucher;
+    throw error;
   }
   return data;
 }
@@ -511,21 +513,63 @@ $('#maintenance-form').onsubmit=async event=>{
   }catch(error){message.textContent=error.message;}
   finally{submit.disabled=false;}
 };
-function refreshGuestPicker(selectedId=null){
-  const dropdown=$('#booking-guest-profile'),selected=selectedId===null?dropdown.value:String(selectedId);
-  dropdown.replaceChildren();
-  const none=label('option','No linked guest profile');none.value='';dropdown.append(none);
-  for(const guest of guests){
-    const option=label('option',guest.name+(guest.phone?' · '+guest.phone:''));option.value=guest.id;
-    dropdown.append(option);
-  }
-  if([...dropdown.options].some(option=>option.value===selected))dropdown.value=selected;
+// The first page is bounded. Search the whole directory and ignore responses
+// for an earlier query, including after a dialog has closed and reopened.
+function guestSearch(){
+  let revision=0,timer;
+  return (query,show,failed)=>{
+    const token=++revision;
+    clearTimeout(timer);
+    if(!query){show(guests);return;}
+    timer=setTimeout(async()=>{
+      try{
+        const matches=await api('/api/guests?q='+encodeURIComponent(query.slice(0,100)),{cache:'no-store'});
+        if(token===revision)show(matches);
+      }catch{if(token===revision)failed();}
+    },180);
+  };
 }
+const directorySearch=guestSearch(),bookingSearch=guestSearch(),invoiceSearch=guestSearch();
+const guestFilter=$('#booking-guest-search');
+let pickerProfiles=[];
+function refreshGuestPicker(selectedId=null,profile=null){
+  const dropdown=$('#booking-guest-profile');
+  if(selectedId!==null)guestFilter.value='';
+  $('#booking-guest-lookup').hidden=guests.length<50||dropdown.disabled;
+  const selected=selectedId===null?dropdown.value:String(selectedId);
+  const keep=profile||pickerProfiles.find(g=>String(g.id)===selected);
+  function populate(rows,empty='No linked guest profile'){
+    const id=selectedId===null?dropdown.value:selected;
+    const current=pickerProfiles.find(g=>String(g.id)===id)||keep;
+    pickerProfiles=rows.slice();
+    if(id&&!rows.some(g=>String(g.id)===id)){
+      const booking=bookings.find(b=>b.id===editingId);
+      const fallback=current&&String(current.id)===id?current:
+        {id,name:booking?.guest_name||'Linked guest',company_name:booking?.company_name};
+      pickerProfiles.unshift(fallback);
+    }
+    dropdown.replaceChildren(new Option(empty,''));
+    for(const g of pickerProfiles){
+      const title=[g.name,g.company_name,g.phone,'#'+g.id].filter(Boolean).join(' · ');
+      dropdown.add(new Option(title,g.id));
+    }
+    dropdown.value=id;
+  }
+  const q=guestFilter.value.trim();
+  if(q)populate([],'Searching…');
+  bookingSearch(q,rows=>populate(rows,q&&!rows.length?'No matching profiles':'No linked guest profile'),
+    ()=>populate([],'Search unavailable. Try again.'));
+}
+guestFilter.oninput=()=>refreshGuestPicker();
 function renderGuests(){
-  const list=$('#guest-list'),q=$('#guest-search').value.toLowerCase().trim();
+  const list=$('#guest-list'),q=$('#guest-search').value.trim();
+  if(q)list.textContent='Searching…';
+  directorySearch(q,renderGuestRows,()=>{list.textContent='Guest search unavailable. Try again.';});
+}
+function renderGuestRows(entries){
+  const list=$('#guest-list');
   list.replaceChildren();
-  const entries=guests.filter(g=>[g.name,g.phone,g.email,g.company_name]
-    .some(value=>String(value||'').toLowerCase().includes(q)));
+  if(entries.length===50)list.append(label('p','Showing the first 50 matches. Refine your search to narrow the list.','muted'));
   if(!entries.length){list.append(label('p','No matching guest profiles. Add one above; old bookings are never auto-merged.','muted'));return;}
   for(const guest of entries){
     const row=label('div',undefined,'guest-row'),info=label('div');
@@ -547,7 +591,7 @@ function renderGuests(){
       const use=label('button','New booking','secondary');use.type='button';
       use.onclick=()=>{
         window.location.hash='bookings';openNew();
-        refreshGuestPicker(guest.id);applyGuestSelection();
+        refreshGuestPicker(guest.id,guest);applyGuestSelection();
       };
       actions.append(use);
     }
@@ -584,7 +628,7 @@ async function showGuestStays(id){
   }catch(error){container.append(label('p',error.message,'muted'));}
 }
 function applyGuestSelection(){
-  const selected=guests.find(g=>String(g.id)===$('#booking-guest-profile').value);
+  const selected=pickerProfiles.find(g=>String(g.id)===$('#booking-guest-profile').value);
   if(!selected)return;
   $('#booking-form').elements.namedItem('guest_name').value=selected.name;
   $('#booking-form').elements.namedItem('company_name').value=selected.company_name||'';
@@ -677,7 +721,8 @@ function renderRooms(){
   const existing=categorySelect.value;
   categorySelect.replaceChildren(...[...new Set(rooms.filter(x=>x.active).map(x=>x.category))].map(c=>{const option=label('option',c);option.value=c;return option;}));
   if([...categorySelect.options].some(o=>o.value===existing))categorySelect.value=existing;
-  const selected=$('#booking-dialog').open&&editingBookingReview?.allocationOnly?[...$('#room-assignment-list').querySelectorAll('input:checked')].map(input=>Number(input.value)):[];
+  // A workspace refresh must preserve in-progress choices in both editors.
+  const selected=$('#booking-dialog').open?[...$('#room-assignment-list').querySelectorAll('input:checked')].map(input=>Number(input.value)):[];
   updateRoomOptions(selected);
 }
 function updateRoomOptions(selected=[]){
@@ -1394,8 +1439,33 @@ async function expenseAction(values){
         const warning=acknowledge_other_date?'Selected date '+values.business_date+' differs from hotel today '+reviewed_host_date+'. ':'';
         if(!confirm(recovery+warning+'Confirm money actually went out on '+values.business_date+' and record this expense?'))return;
       }
+      const recovering=Boolean(request_id);
       if(!request_id)request_id=retainOpaqueIntent(key);
-      const saved=await api('/api/finance/expenses',{method:'POST',body:JSON.stringify({...values,request_id,reviewed_host_date,acknowledge_other_date,expected_actor_id:actorId})});
+      const post=reviewed_voucher_id=>api('/api/finance/expenses',{method:'POST',body:JSON.stringify({
+        ...values,request_id,reviewed_host_date,acknowledge_other_date,expected_actor_id:actorId,reviewed_voucher_id
+      })});
+      let saved;
+      try{saved=await post();}
+      catch(error){
+        if(error.code!=='REVIEW_VENDOR_PAYMENT'||!Number.isSafeInteger(error.voucher?.id))throw error;
+        const voucher=error.voucher;
+        const ref=voucherNumber({...voucher,business_date:values.business_date});
+        if(!confirm(ref+' already records '+money(draftPaise(values.amount))+' to '+values.payee+
+          ' on '+values.business_date+' ('+voucher.department+', '+voucher.method.toUpperCase()+').\n'+
+          'Record another payment only if money went out twice. Was this a separate payment?')){
+          if(!recovering)acknowledgeOpaqueIntent(key,request_id);
+          message.textContent='No new entry submitted. Check '+ref+' in the cashbook.';
+          return;
+        }
+        try{saved=await post(voucher.id);}
+        catch(changed){
+          if(changed.code!=='REVIEW_VENDOR_PAYMENT')throw changed;
+          if(!recovering)acknowledgeOpaqueIntent(key,request_id);
+          message.textContent='Another voucher was added. Check the updated cashbook before saving again.';
+          await renderCollections();
+          return;
+        }
+      }
       await completeExpense(saved,key,request_id,Boolean(saved.already_recorded));
     };
     // Serialize receipt recovery across tabs of this browser where Web Locks
@@ -2830,6 +2900,71 @@ $('#invoice-dialog').addEventListener('cancel',event=>{
   event.preventDefault();
   void closeInvoiceEditor();
 });
+// Track only values we supplied during this edit. A typed change takes ownership.
+let suggestedPayer=null,suggestedAddress=null;
+function clearInvoiceOptions(){
+  suggestedPayer=null;suggestedAddress=null;
+  invoiceSearch('',()=>{});
+  for(const box of [$('#invoice-guest-options'),$('#invoice-address-options')]){
+    box.replaceChildren();box.hidden=true;
+  }
+}
+function suggestBillingAddress(){
+  const box=$('#invoice-address-options'),fields=$('#invoice-form').elements;
+  box.replaceChildren();box.hidden=true;
+  const name=fields.bill_to.value.trim().toLowerCase();
+  if(!name||fields.bill_to_address.value.trim())return;
+  const seen=new Set();
+  for(const {snapshot,number} of invoices){
+    if(snapshot?.bill_to?.trim().toLowerCase()!==name)continue;
+    const address=snapshot.bill_to_address?.trim();
+    if(!address||seen.has(address))continue;
+    seen.add(address);
+    const use=label('button','Use address from '+number+' · '+address,'secondary');
+    use.type='button';
+    use.onclick=()=>{
+      if(fields.bill_to.value.trim().toLowerCase()!==name||fields.bill_to_address.value.trim())return;
+      fields.bill_to_address.value=address;
+      suggestedAddress=address;
+      box.hidden=true;box.replaceChildren();
+      $('#draft-status').textContent='';
+      previewInvoice();
+    };
+    box.append(use);box.hidden=false;
+    if(seen.size===3)break;
+  }
+}
+function suggestInvoiceGuest(){
+  const fields=$('#invoice-form').elements,box=$('#invoice-guest-options');
+  const q=fields.guest_name.value.trim();
+  box.hidden=true;box.replaceChildren();
+  if(!can('guests.read')||q.length<2){invoiceSearch('',()=>{});return;}
+  invoiceSearch(q,matches=>{
+    if(!$('#invoice-dialog').open||invoiceBookingId!==null||fields.guest_name.value.trim()!==q)return;
+    for(const guest of matches.slice(0,5)){
+      const use=label('button',['Use '+guest.name,guest.company_name,'#'+guest.id].filter(Boolean).join(' · '),'secondary');
+      use.type='button';
+      use.onclick=()=>{
+        fields.guest_name.value=guest.name;
+        if(!fields.bill_to.value.trim()&&!fields.bill_to_address.value.trim()){
+          suggestedPayer=guest.company_name||guest.name;
+          fields.bill_to.value=suggestedPayer;
+        }
+        box.hidden=true;box.replaceChildren();
+        $('#draft-status').textContent='';
+        suggestBillingAddress();previewInvoice();
+      };
+      box.append(use);box.hidden=false;
+    }
+  },()=>{box.textContent='Guest lookup unavailable. Enter the billing details manually.';box.hidden=false;});
+}
+function refreshRoomDescriptions(){
+  const list=$('#room-descriptions');list.replaceChildren();
+  const categories=new Set(rooms.filter(r=>r.active&&r.category!=='Unassigned').map(r=>r.category));
+  for(const category of categories)
+    for(const plan of $('#booking-form [name=meal_plan]').options)
+      list.append(new Option('',category+' - '+plan.value+' basis'));
+}
 function invoiceMode(direct){
   invoiceBookingReview=null;invoiceBookingActorId=null;linkedInvoiceState='ready';
   $('#linked-proforma-state').hidden=true;
@@ -2837,6 +2972,7 @@ function invoiceMode(direct){
   $('#linked-proforma-original').replaceChildren();
   $('#linked-proforma-check').hidden=true;
   $('#invoice-edit-workspace').hidden=false;
+  clearInvoiceOptions();refreshRoomDescriptions();
   activeDraft=null;
   $('#draft-status').textContent='';
   $('#proforma-preview').open=window.matchMedia('(min-width: 1150px)').matches;
@@ -2880,6 +3016,7 @@ function openDirectProforma(draft=null,copy=false){
     }
   }
   if(!$('#invoice-line-list').childElementCount)makeInvoiceLine({description:'',rooms:1,nights:1,rate:''});
+  suggestBillingAddress();
   savedProforma=JSON.stringify(directBody(form));
   $('#invoice-dialog').showModal();
   // New proformas have a default check-in but require an empty checkout.
@@ -3038,6 +3175,7 @@ function createInvoice(booking){
   invoiceBookingReview=booking;invoiceBookingActorId=currentUser?.id;
   form.elements.namedItem('guest_name').value=booking.guest_name;
   form.elements.namedItem('bill_to').value=booking.company_name||booking.guest_name;
+  suggestBillingAddress();
   $('#invoice-line-list').replaceChildren();
   makeInvoiceLine({description:(booking.assigned_room||booking.category)+' - '+booking.meal_plan+' basis',
     rooms:booking.rooms_count,nights:booking.nights,rate:booking.nightly_rate_paise/100});
@@ -3053,6 +3191,17 @@ $('#add-invoice-line').onclick=()=>{
 };
 $('#close-invoice').onclick=$('#cancel-invoice').onclick=closeInvoiceEditor;
 $('#invoice-form').oninput=event=>{
+  const fields=event.currentTarget.elements;
+  const name=event.target.name;
+  if(name==='bill_to_address')suggestedAddress=null;
+  if(name==='bill_to'||(name==='guest_name'&&suggestedPayer!==null)){
+    if(name==='guest_name'&&fields.bill_to.value===suggestedPayer)fields.bill_to.value='';
+    suggestedPayer=null;
+    if(suggestedAddress!==null&&fields.bill_to_address.value===suggestedAddress)fields.bill_to_address.value='';
+    suggestedAddress=null;
+  }
+  if(['guest_name','bill_to','bill_to_address'].includes(name))suggestBillingAddress();
+  if(invoiceBookingId===null&&name==='guest_name')suggestInvoiceGuest();
   if(invoiceBookingId===null){
     $('#invoice-error').textContent='';
     $('#draft-status').textContent='';

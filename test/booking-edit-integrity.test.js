@@ -23,8 +23,18 @@ async function fixture(run){
   const server=createApp(db,{authRecord:createPasswordRecord(password),businessDate:()=>day}).listen(0,'127.0.0.1');
   await new Promise(resolve=>server.once('listening',resolve));
   const base='http://127.0.0.1:'+server.address().port;
+  // Preserve the real transport diagnostic if a synthetic local HTTP call
+  // fails. Never silently retry a potentially committed booking request.
+  const fixtureFetch=async(path,options={})=>{
+    try{return await fetch(base+path,options);}
+    catch(error){
+      const cause=error.cause;
+      throw new Error('Fixture '+(options.method||'GET')+' '+path+' failed: '+error.message+
+        (cause?' · '+[cause.code,cause.message].filter(Boolean).join(' '):''),{cause:error});
+    }
+  };
   const request=async(path,method='GET',body,cookie)=>{
-    const response=await fetch(base+path,{method,headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},
+    const response=await fixtureFetch(path,{method,headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},
       body:body===undefined?undefined:JSON.stringify(body)});
     return {status:response.status,data:await response.json(),cookie:response.headers.get('set-cookie')?.split(';')[0]};
   };
@@ -45,7 +55,7 @@ async function fixture(run){
       pickup_notes:row.pickup_notes,stay_notes:row.stay_notes,expected_edit_token:row.edit_review_token,...changes
     });
     await run({db,request,owner,manager,desk,cashier,current,create,change,status,review,setDay:value=>day=value,
-      pdf:async id=>{const response=await fetch(base+'/api/invoices/'+id+'/pdf',{headers:{Cookie:owner}});assert.equal(response.status,200);return Buffer.from(await response.arrayBuffer());}});
+      pdf:async id=>{const response=await fixtureFetch('/api/invoices/'+id+'/pdf',{headers:{Cookie:owner}});assert.equal(response.status,200);return Buffer.from(await response.arrayBuffer());}});
   }finally{await new Promise(resolve=>server.close(resolve));db.close();}
 }
 
@@ -189,7 +199,6 @@ test('category-only issued proforma permits only reviewed additions to physical 
   assert.equal(folio.status,200);assert.equal(folio.data.combined_due_paise,1200000);
   assert.deepEqual(documents(),before);
   const afterPdf=await pdf(invoiceId);
-  assertOriginalPdfUnchanged(originalPdf,afterPdf,/Unassigned - CP basis/);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM operation_audit WHERE action='booking.updated' AND entity_id=?").get(id).n,3);
   const single=await create(booking('Synthetic single category','2027-01-20','2027-01-21',[],0,1));
   assert.equal((await request('/api/bookings/'+single+'/proforma','POST',{expected_edit_token:(await current(single)).edit_review_token,expected_actor_id:0},owner)).status,201);
@@ -207,6 +216,10 @@ test('category-only issued proforma permits only reviewed additions to physical 
   assert.equal((await request('/api/bookings/'+cancelled+'/proforma','POST',{expected_edit_token:(await current(cancelled)).edit_review_token,expected_actor_id:0},owner)).status,201);
   assert.equal((await status(cancelled,'cancelled')).status,200);
   assert.equal((await change(cancelled,body(await current(cancelled),[1],ownerId),owner)).status,400);
+  // External PDF extraction is synchronous and can take seconds on a
+  // contended CI runner. Finish all loopback HTTP assertions first rather
+  // than leave pooled HTTP connections idle across the blocked event loop.
+  assertOriginalPdfUnchanged(originalPdf,afterPdf,/Unassigned - CP basis/);
 }));
 
 test('ambiguous older or malformed proforma snapshots fail closed without breaking booking reads',()=>{

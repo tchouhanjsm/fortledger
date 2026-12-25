@@ -173,3 +173,27 @@ test('expense date review rejects host rollover but permits exact committed repl
     assert.equal(db.prepare('SELECT count(*) n FROM expenses').get().n,2);
   }finally{db.close();}
 });
+
+test('vendor repeats need the latest matching voucher, including simultaneous desks and retries',()=>{
+  const db=openDatabase(':memory:');
+  const actor={id:1,username:'owner',role:'owner'};
+  const add=(input,operator=actor)=>recordExpense(db,input,operator,{checkVendor:true});
+  try{
+    const first={amount:'950',payee:'Laundry',category:'supplies',department:'hotel',
+      business_date:'2026-12-24',method:'cash',request_id:randomUUID()};
+    const original=add(first);
+    const second={...first,payee:'  LAUNDRY ',amount:'950.00',method:'upi',request_id:randomUUID()};
+    const matches=id=>error=>error.code==='REVIEW_VENDOR_PAYMENT'&&error.voucher.id===id;
+    assert.throws(()=>add(second),matches(original.id));
+    assert.equal(listExpenses(db,first.business_date).length,1);
+    const intervening=add({...second,request_id:randomUUID(),reviewed_voucher_id:original.id},
+      {id:2,username:'second',role:'manager'});
+    assert.throws(()=>add({...second,reviewed_voucher_id:original.id}),matches(intervening.id));
+    const confirmed=add({...second,reviewed_voucher_id:intervening.id});
+    assert.equal(add(second).id,confirmed.id);
+    assert.equal(add(first).id,original.id);
+    assert.equal(listExpenses(db,first.business_date).length,3);
+    for(const change of [{payee:'Other'},{amount:'950.01'},{business_date:'2026-12-25'}])
+      assert.equal(add({...first,...change,request_id:randomUUID()}).already_recorded,false);
+  }finally{db.close();}
+});
