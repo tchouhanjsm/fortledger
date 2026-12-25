@@ -1062,7 +1062,8 @@ $('#room-performance-form').onsubmit=async event=>{
 const deskExpenseDate=$('#expense-form').elements.namedItem('business_date');
 const deskClosingDate=$('#daily-close-form').elements.namedItem('business_date');
 const deskCashbookDate=$('#cashbook-date');
-for(const field of [deskExpenseDate,deskClosingDate,deskCashbookDate])
+const deskRestaurantDate=$('#restaurant-reconciliation-date');
+for(const field of [deskExpenseDate,deskClosingDate,deskCashbookDate,deskRestaurantDate])
   field.addEventListener('input',()=>{field.dataset.dateChoice='operator';if(financeDeskDay)syncDeskDates(financeDeskDay);});
 function deskFormHasDraft(form){
   if(form.dataset.pendingRequestId)return true;
@@ -1091,13 +1092,14 @@ function syncDeskDates(today){
     return old!==field.value;
   }
   update(deskCashbookDate);
+  update(deskRestaurantDate);
   const expenseChanged=update(deskExpenseDate,'expense-date-awareness');
   const closeChanged=update(deskClosingDate,'close-date-awareness');
   if(expenseChanged&&$('#home-expenses').open)void renderExpenseList();
   if(closeChanged&&$('#home-closing').open)void renderDailyClose();
 }
 let cashbookRevision=0;
-let financeDeskDay='';
+let financeDeskDay='',financeDeskReport=null;
 function clearDeskSummary(text){
   for(const id of ['home-cash-change','home-collections-net','desk-out','home-collections-note'])$('#'+id).textContent='—';
   $('#desk-warning').hidden=false;$('#desk-warning').textContent=text;
@@ -1134,9 +1136,10 @@ async function renderCashbook(){
     const today=snapshot.report.business_date;
     const date=snapshot.register_date;
     if(open&&date!==(manual?(chosen||null):today))throw new Error('Finance snapshot date did not match the register selection.');
-    financeDeskDay=today;
+    financeDeskDay=today;financeDeskReport=snapshot.report;
     syncDeskDates(today);
     paintDeskSummary(snapshot.report,today);
+    renderRestaurantOverview();
     if($('#home-closing').open&&deskClosingDate.value===today)
       void renderDailyClosePreparation(snapshot.report);
     if(!open||!date)return;
@@ -1162,6 +1165,8 @@ async function renderCashbook(){
     list.append(rows);
   }catch(error){if(revision===cashbookRevision){
     clearDeskSummary('Finance snapshot unavailable: '+error.message);
+    financeDeskReport=null;renderRestaurantOverview();
+    if(deskRestaurantDate.dataset.dateChoice!=='operator'){deskRestaurantDate.value='';delete deskRestaurantDate.dataset.autoDay;}
     if($('#home-closing').open&&!closingSaveBusy)clearClosingPreparation('Refresh the ledger before comparing cash.');
     if(open)status.textContent=error.message;
   }}
@@ -1186,9 +1191,9 @@ for(const id of ['home-expenses','home-closing']){
   $('#'+id).addEventListener('focusin',()=>{if(can('finance.read')){if(financeDeskDay)syncDeskDates(financeDeskDay);void renderCashbook();}});
 }
 function refreshVisibleDesk(){
-  if(!document.hidden&&can('finance.read')&&!$('#dashboard').hidden){
+  if(!document.hidden&&can('finance.read')&&(!$('#dashboard').hidden||!$('#restaurant-admin').hidden)){
     void renderCashbook();
-    if($('#home-closing').open&&deskClosingDate.value!==financeDeskDay)void renderDailyClosePreparation();
+    if(!$('#dashboard').hidden&&$('#home-closing').open&&deskClosingDate.value!==financeDeskDay)void renderDailyClosePreparation();
   }
 }
 window.addEventListener('focus',refreshVisibleDesk);
@@ -1659,8 +1664,6 @@ async function load(){
   $('#save-restaurant-bill').hidden=!can('restaurant.pos')||!isRestaurantCashier();
   $('#restaurant-reconciliation-section').hidden=!can('finance.read');
   $('#restaurant-correction-inbox').hidden=!can('restaurant.correction.preview');
-  if(!$('#restaurant-reconciliation-date').value)
-    $('#restaurant-reconciliation-date').value=hotelToday();
   $('#menu-import-section').hidden=!can('menu.manage');
   $('#restaurant-table-management').hidden=!can('menu.manage');
   $('#restaurant-jump-menu').hidden=false;
@@ -3630,21 +3633,13 @@ function restaurantBillTime(stamp){
   }).format(instant)+' IST';
 }
 function renderRestaurantOverview(){
-  const today=hotelToday();
-  const todays=restaurantBills.filter(b=>hotelDateAt(new Date(b.created_at.replace(' ','T')+'Z'))===today);
-  // Collected is a cash/UPI/card recording, not a verified bank statement;
-  // room charges only count when a separate settlement is actually recorded.
-  const immediate=todays.filter(b=>b.payment_method!=='room')
-    .reduce((n,b)=>n+b.total_paise,0);
-  const settled=restaurantBills.filter(b=>b.payment_method==='room'&&b.settled_at&&
-    hotelDateAt(new Date(b.settled_at.replace(' ','T')+'Z'))===today)
-    .reduce((n,b)=>n+b.total_paise,0);
-  $('#restaurant-today-bills').textContent=String(todays.length);
-  $('#restaurant-today-collected').textContent=money(immediate+settled);
-  $('#restaurant-room-unpaid').textContent=String(restaurantBills.filter(b=>
-    b.payment_method==='room'&&!b.settlement_method).length);
-  $('#restaurant-room-unmatched').textContent=String(restaurantBills.filter(b=>
-    b.payment_method==='room'&&b.booking_id===null).length);
+  // All four management figures use the same host-dated ledger snapshot as
+  // Cashbook, not another browser calculation over possibly stale receipt rows.
+  const report=can('finance.read')?financeDeskReport:null;
+  $('#restaurant-today-bills').textContent=report?String(report.restaurant_bills_created_count):'—';
+  $('#restaurant-today-collected').textContent=report?money(report.restaurant_received_paise):'—';
+  $('#restaurant-room-unpaid').textContent=report?String(report.current_unpaid_room_charges.count):'—';
+  $('#restaurant-room-unmatched').textContent=report?String(report.current_unmatched_room_charges.count):'—';
 }
 function showRestaurantReceipt(id){
   const href='/api/restaurant/bills/'+encodeURIComponent(id)+'/receipt';

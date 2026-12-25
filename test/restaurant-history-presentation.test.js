@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {openDatabase} from '../src/database.js';
 import {createRestaurantBill,importMenuCsv,listRestaurantBills,listMenu} from '../src/restaurant.js';
 import {settleRoomBill} from '../src/folio.js';
+import {dailyCollections} from '../src/daily-collections.js';
 
 test('saved restaurant bill listing shows real settlement state without altering immutable item snapshots',()=>{
   const db=openDatabase(':memory:');
@@ -38,6 +39,15 @@ test('saved restaurant bill listing shows real settlement state without altering
     assert.equal(updated.total_paise,24000);
     assert.equal(db.prepare('SELECT items_snapshot FROM restaurant_bills WHERE id=?').get(linked.id).items_snapshot,before);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM restaurant_bills').get().n,3);
+    // The management cards now read this original-event report, not a second
+    // browser-side calculation using device dates or cached receipt history.
+    db.prepare('UPDATE restaurant_bills SET created_at=?').run('2027-09-01 12:00:00');
+    db.prepare('UPDATE restaurant_settlements SET created_at=?').run('2027-09-01 12:00:01');
+    const snapshot=dailyCollections(db,'2027-09-01');
+    assert.equal(snapshot.restaurant_bills_created_count,3);
+    assert.equal(snapshot.restaurant_received_paise,32000);
+    assert.equal(snapshot.current_unpaid_room_charges.count,1);
+    assert.equal(snapshot.current_unmatched_room_charges.count,1);
   }finally{db.close();}
 });
 
@@ -50,7 +60,11 @@ test('restaurant overview and filtered history are read-only, accessible and ali
     assert.ok(html.includes('data-bill-filter="'+filter+'"'));
   assert.match(app,/function restaurantBillStatus\(/);
   assert.match(app,/bill\.settlement_method/);
-  assert.match(app,/settled_at/);
+  const overview=app.slice(app.indexOf('function renderRestaurantOverview()'),app.indexOf('function showRestaurantReceipt'));
+  assert.match(overview,/financeDeskReport/);
+  for(const field of ['restaurant_bills_created_count','restaurant_received_paise','current_unpaid_room_charges','current_unmatched_room_charges'])
+    assert.ok(overview.includes(field));
+  assert.doesNotMatch(overview,/hotelToday\(|restaurantBills/);
   assert.match(app,/restaurant-history-details/);
   assert.match(app,/restaurant-history-items/);
   assert.ok(app.includes("if(can('restaurant.pos')&&isRestaurantCashier())"));
