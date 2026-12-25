@@ -108,9 +108,17 @@ export async function runFinanceFreshnessSmoke(browser){
     a.on('dialog',async dialog=>{confirmations.push(dialog.message());await dialog.accept();});
     await form.locator('[name=acknowledge_discrepancy]').check();
     await a.route('**/api/finance/closing',async route=>{
-      // A second desk posts a cash expense after the count was reviewed.
+      // A second desk deliberately confirms the retained historical date after midnight.
+      b.once('dialog',async dialog=>{assert.match(dialog.message(),/2026-12-23 differs from hotel today 2026-12-24/);await dialog.accept();});
       await b.click('#expense-form button[type=submit]');
       await b.waitForFunction(()=>document.querySelector('#expense-message').textContent.includes('Expense saved.'));
+      // A normal workspace refresh while the first close is in flight
+      // must keep that submission locked, even if the status read finishes.
+      await a.evaluate(()=>document.querySelector('#refresh-workspace').click());
+      await a.waitForFunction(()=>document.querySelector('#refresh-message').textContent.includes('refreshed'));
+      assert.equal(await form.locator('button[type=submit]').isDisabled(),true);
+      assert.equal(await form.locator('[name=counted_cash]').isDisabled(),true);
+      assert.equal(await comparison.isVisible(),false);
       await route.continue();
     },{times:1});
     await form.locator('[name=business_date]').fill('2026-12-23');
@@ -120,6 +128,8 @@ export async function runFinanceFreshnessSmoke(browser){
     await comparison.waitFor();
     assert.match(confirmations[0],/2026-12-23.*\n.*Cash matches/);
     assert.match(await comparison.innerText(),/Expected ₹27.00.*Over ₹123.00/);
+    assert.equal(await form.locator('[name=counted_cash]').inputValue(),'150');
+    assert.equal(await form.locator('button[type=submit]').isEnabled(),true);
     assert.equal(await form.locator('[name=acknowledge_discrepancy]').isChecked(),false);
     assert.equal(db.prepare('SELECT COUNT(*) n FROM daily_closes').get().n,0);
     await form.locator('[name=counted_cash]').fill('27');
@@ -127,6 +137,8 @@ export async function runFinanceFreshnessSmoke(browser){
     await a.waitForFunction(()=>document.querySelector('#daily-close-summary').textContent.includes('Closing recorded'));
     assert.equal(await comparison.isVisible(),false);
     assert.equal(db.prepare('SELECT COUNT(*) n FROM daily_closes').get().n,1);
+    const close=db.prepare('SELECT business_date,opening_cash_paise,counted_cash_paise,expected_cash_paise,discrepancy_paise FROM daily_closes').get();
+    assert.deepEqual(close,{business_date:'2026-12-23',opening_cash_paise:100000,counted_cash_paise:2700,expected_cash_paise:2700,discrepancy_paise:0});
     console.log('PASS: coherent two-browser finance refresh and India midnight draft/date retention');
   }finally{
     await Promise.all(contexts.map(c=>c.close()));

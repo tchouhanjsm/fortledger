@@ -25,6 +25,8 @@ try{
   await page.selectOption('#folio-accommodation-method','upi');
   await page.selectOption('#folio-method','cash');
   const bill=addFood();
+  const firstRequests=[];
+  page.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/folio/settle-combined'))firstRequests.push(r.postDataJSON());});
   await page.click('#folio-combined');
   await page.waitForFunction(()=>document.querySelector('#folio-message').textContent.includes('No settlement recorded'));
   assert.match(confirms[0],/Accommodation: ₹4,500.00 via UPI/);
@@ -39,6 +41,7 @@ try{
   },{times:1});
   await page.click('#folio-combined');
   await page.waitForFunction(()=>document.querySelector('#folio-message').textContent.includes('Payment outcome not confirmed'));
+  assert.equal(firstRequests[0].request_id,firstRequests[1].request_id,'A fresh review after stale split keeps the original opaque reference');
   assert.match(confirms[1],/Restaurant: ₹1,500.00 via CASH/);
   assert.match(confirms[1],new RegExp('Food bill #'+bill.id+': ₹1,500.00'));
   // Reopening and changing visible methods must not change the prior request.
@@ -109,6 +112,31 @@ try{
   await page.waitForFunction(()=>document.querySelector('#folio-message').textContent.includes('Combined payment saved'));
   assert.equal(db.prepare('SELECT COUNT(*) n FROM folio_settlement_requests WHERE request_id=?').get(submitted).n,1);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM restaurant_settlements').get().n,3);
+  const mixedId=Number(db.prepare(`INSERT INTO bookings(guest_name,checkin,checkout,rooms_count,category,nightly_rate_paise,status)
+    VALUES('Mixed partial folio','2027-09-01','2027-09-02',1,'Unassigned',450000,'checked_in')`).run().lastInsertRowid);
+  createRestaurantBill(db,{booking_id:mixedId,payment_method:'room',items:[{menu_item_id:listMenu(db)[0].id,quantity:1}]});
+  await page.goto(dashboard);await page.reload();await page.click('#desk-receive');
+  const mixed=page.locator('#booking-list .booking-row').filter({hasText:'Mixed partial folio'});
+  await mixed.waitFor();
+  assert.match(await mixed.innerText(),/Total due ₹6,000.00/);
+  await mixed.locator('summary').click();
+  await mixed.getByRole('button',{name:'+ Room payment',exact:true}).click();
+  await page.fill('#booking-payment-form [name=amount]','1000');
+  await page.selectOption('#booking-payment-form [name=method]','cash');
+  await page.click('#payment-submit');
+  await page.locator('#booking-payment-dialog').waitFor({state:'hidden'});
+  assert.equal(db.prepare('SELECT SUM(amount_paise) n FROM payments WHERE booking_id=?').get(mixedId).n,100000);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM restaurant_settlements').get().n,3);
+  await page.goto(dashboard);await page.reload();await page.click('#desk-receive');await mixed.waitFor();
+  assert.match(await mixed.innerText(),/Total due ₹5,000.00/);
+  assert.match(await mixed.innerText(),/Room due ₹3,500.00/);
+  assert.match(await mixed.innerText(),/Food due ₹1,500.00/);
+  await mixed.getByRole('button',{name:'Review / settle folio'}).click();
+  await page.waitForFunction(()=>document.querySelector('#folio-summary').textContent.includes('₹5,000.00'));
+  await page.getByRole('button',{name:'Settle separately',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('#folio-message').textContent.includes('Separate food payment saved'));
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM restaurant_settlements').get().n,4);
+  assert.equal(db.prepare('SELECT SUM(amount_paise) n FROM payments WHERE booking_id=?').get(mixedId).n,100000);
   console.log('PASS: reviewed folio rejects stale split and recovers original committed payment');
 }finally{
   await browser?.close();server.close();db.close();

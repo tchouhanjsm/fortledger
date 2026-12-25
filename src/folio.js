@@ -16,7 +16,7 @@ export function ensureFolioSettlementRequestSchema(db){
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`);
 }
-function executeOnce(db,{requestId,kind,bookingId,billId,method,accommodationMethod,reference,review_token},write){
+function executeOnce(db,{requestId,kind,bookingId,billId,method,accommodationMethod,reference,review_token,actor},write){
   if(requestId!==undefined&&
     (typeof requestId!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(requestId)))
     throw new Error('Invalid folio settlement request ID');
@@ -31,7 +31,10 @@ function executeOnce(db,{requestId,kind,bookingId,billId,method,accommodationMet
       if(prior){
         if(prior.fingerprint!==fingerprint)
           throw new Error('Folio settlement request ID already used with different details');
-        return {...JSON.parse(prior.response_json),already_recorded:true};
+        const receipt=JSON.parse(prior.response_json);
+        if(actor&&!receiptOwned(db,{kind,bookingId,billId,receipt,actor}))
+          throw new Error('Folio settlement request ID already used with different details');
+        return {...receipt,already_recorded:true};
       }
     }
     const result=write();
@@ -51,14 +54,22 @@ export function findCombinedReceipt(db,bookingId,requestId,actor){
     WHERE kind='combined' AND booking_id=? AND request_id=?`).get(bookingId,requestId);
   if(!row)return null;
   const receipt=JSON.parse(row.response_json);
-  const owned=db.prepare(`SELECT 1 FROM operation_audit
-    WHERE action IN ('payment.recorded','settlement.recorded')
-      AND (actor_id=? OR (actor_id IS NULL AND actor_username=?))
-      AND json_extract(details,'$.booking_id')=?
-      AND json_extract(details,'$.settlement_group')=? LIMIT 1`)
-    .get(actor.id,actor.username,bookingId,receipt.settlement_group);
-  return owned?receipt:null;
+  return receiptOwned(db,{kind:'combined',bookingId,receipt,actor})?receipt:null;
 }
+function receiptOwned(db,{kind,bookingId,billId,receipt,actor}){
+  if(!receipt||typeof receipt.settlement_group!=='string'||
+    !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(receipt.settlement_group))return false;
+  if(kind==='combined'&&receipt.booking_id!==bookingId)return false;
+  if(kind==='room_bill'&&receipt.restaurant_bill_id!==billId)return false;
+  return Boolean(db.prepare(`SELECT 1 FROM operation_audit
+    WHERE ((?='combined' AND entity_type='payment' AND action='payment.recorded') OR
+      (entity_type='restaurant_settlement' AND action='settlement.recorded' AND (?='combined' OR entity_id=?)))
+      AND (actor_id=? OR (actor_id IS NULL AND actor_username=?))
+      AND CASE WHEN json_valid(details) THEN json_extract(details,'$.booking_id')=? AND
+        json_extract(details,'$.settlement_group')=? ELSE 0 END LIMIT 1`)
+    .get(kind,kind,billId??null,actor.id,actor.username,bookingId,receipt.settlement_group));
+}
+
 const METHODS=['cash','upi','card'];
 function validMethod(method){if(!METHODS.includes(method))throw new Error('Choose cash, UPI, or card');return method;}
 function getBooking(db,id){
@@ -113,7 +124,7 @@ export function getGuestFolio(db,bookingId){
 }
 export function settleRoomBill(db,bookingId,billId,method,actor=null,{request_id}={}){
   validMethod(method);
-  return executeOnce(db,{requestId:request_id,kind:'room_bill',bookingId,billId,method},()=>{
+  return executeOnce(db,{requestId:request_id,kind:'room_bill',bookingId,billId,method,actor},()=>{
     const booking=getBooking(db,bookingId);
     if(booking.status==='cancelled')throw new Error('Cancelled booking cannot be settled');
     const bill=roomBills(db,bookingId).find(b=>b.id===billId);
@@ -141,7 +152,7 @@ export function settleCombined(db,bookingId,method,actor=null,{
   if(accommodation_method==='bank'&&!/^[A-Za-z0-9/_ .-]{5,80}$/.test(reference))
     throw new Error('Bank transfer needs a reference (5–80 characters) for reconciliation');
   return executeOnce(db,{requestId:request_id,kind:'combined',bookingId,method,
-    accommodationMethod:accommodation_method,reference,review_token},()=>{
+    accommodationMethod:accommodation_method,reference,review_token,actor},()=>{
     const folio=getGuestFolio(db,bookingId);
     // Replay lookup precedes this check, so a confirmed old request can still
     // recover its original response. All new writes require a current review.

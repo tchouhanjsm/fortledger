@@ -56,7 +56,7 @@ test('expense writes are restricted to manager and owner, never restaurant cashi
   const db=openDatabase(':memory:');
   createStaff(db,{username:'cashier22',display_name:'Cashier',role:'cashier',password:'synthetic-cashier-pass-123'});
   createStaff(db,{username:'manager22',display_name:'Manager',role:'manager',password:'synthetic-manager-pass-123'});
-  const server=createApp(db,{authRecord:createPasswordRecord('synthetic-owner-pass-123')}).listen(0,'127.0.0.1');
+  const server=createApp(db,{authRecord:createPasswordRecord('synthetic-owner-pass-123'),businessDate:()=> '2026-12-02'}).listen(0,'127.0.0.1');
   await new Promise(resolve=>server.once('listening',resolve));
   const base='http://127.0.0.1:'+server.address().port;
   const login=async(username,password)=>{
@@ -68,7 +68,7 @@ test('expense writes are restricted to manager and owner, never restaurant cashi
   try{
     const cashier=await login('cashier22','synthetic-cashier-pass-123');
     const manager=await login('manager22','synthetic-manager-pass-123');
-    const body={business_date:'2026-12-02',category:'supplies',amount:100,method:'upi',request_id:randomUUID()};
+    const body={business_date:'2026-12-02',reviewed_host_date:'2026-12-02',category:'supplies',amount:100,method:'upi',request_id:randomUUID()};
     const post=cookie=>fetch(base+'/api/finance/expenses',{method:'POST',
       headers:{'Content-Type':'application/json',Cookie:cookie},body:JSON.stringify(body)});
     assert.equal((await post(cashier)).status,403);
@@ -78,6 +78,11 @@ test('expense writes are restricted to manager and owner, never restaurant cashi
       assert.equal((await fetch(base+path,{headers:{Cookie:cashier}})).status,403);
       assert.equal((await fetch(base+path,{headers:{Cookie:manager}})).status,200);
     }
+    const changedActor=await fetch(base+'/api/finance/expenses',{method:'POST',
+      headers:{'Content-Type':'application/json',Cookie:manager},
+      body:JSON.stringify({...body,expected_actor_id:-1})});
+    assert.equal(changedActor.status,409);
+    assert.equal(db.prepare('SELECT count(*) n FROM expenses').get().n,0);
     assert.equal((await post(manager)).status,201);
     const url='/api/finance/expenses/request/'+body.request_id;
     assert.equal((await fetch(base+url,{headers:{Cookie:cashier}})).status,403);
@@ -145,5 +150,26 @@ test('vendor lookup groups case variants and lists only matching payments across
     assert.deepEqual(vendorHistory(db,'%'),[]);
     assert.throws(()=>vendorHistory(db,'   '),/payee/);
     assert.equal(db.prepare('SELECT COUNT(*) n FROM expenses').get().n,4);
+  }finally{db.close();}
+});
+
+
+test('expense date review rejects host rollover but permits exact committed replay and confirmed historical entry',()=>{
+  const db=openDatabase(':memory:'),actor={id:1,username:'owner',role:'owner'};
+  let today='2026-12-23';
+  const options={hostDate:()=>today,requireDateReview:true};
+  const input={business_date:today,reviewed_host_date:today,category:'supplies',amount:'950.00',
+    method:'cash',request_id:randomUUID()};
+  try{
+    const saved=recordExpense(db,input,actor,options);
+    today='2026-12-24';
+    assert.equal(recordExpense(db,input,actor,options).id,saved.id);
+    const pending={...input,request_id:randomUUID()};
+    assert.throws(()=>recordExpense(db,pending,actor,options),err=>err.code==='STALE_EXPENSE_DATE');
+    assert.throws(()=>recordExpense(db,{...pending,reviewed_host_date:today},actor,options),/Confirm the selected expense date/);
+    assert.equal(db.prepare('SELECT count(*) n FROM expenses').get().n,1);
+    const historical=recordExpense(db,{...pending,reviewed_host_date:today,acknowledge_other_date:true},actor,options);
+    assert.equal(historical.business_date,'2026-12-23');
+    assert.equal(db.prepare('SELECT count(*) n FROM expenses').get().n,2);
   }finally{db.close();}
 });

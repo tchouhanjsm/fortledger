@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {openDatabase} from '../src/database.js';
 import {createApp} from '../src/server.js';
@@ -78,7 +79,7 @@ try{
   for(const [field,value,reason] of [
     ['nights','3','Line nights exceed the stay dates'],
     ['nights','1',''], // Shorter group stays remain valid.
-    ['advance','4500.01','Advance exceeds total'],
+    ['advance','4500.01','Advance exceeds the proforma total'],
     ['advance','4500',''],
     ['rate','0','Enter a positive room rate'],
     ['rate','4500',''],
@@ -100,6 +101,9 @@ try{
   assert.equal(db.prepare('SELECT count(*) n FROM invoices').get().n,0);
   const [pdf]=await Promise.all([page.waitForEvent('download'),form.locator('[type=submit]').click()]);
   assert.match(pdf.suggestedFilename(),/^PF-.*-proforma\.pdf$/);
+  const pdfBytes=await readFile(await pdf.path());
+  assert.equal(pdfBytes.subarray(0,5).toString(),'%PDF-');
+  assert.equal((pdfBytes.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length,1);
   assert.equal(await form.isVisible(),true);
   assert.equal(db.prepare('SELECT count(*) n FROM bookings').get().n,0);
   await page.click('#draft-save');

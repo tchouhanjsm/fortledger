@@ -134,7 +134,12 @@ try{
   const invoice=await call('/api/bookings/'+id+'/proforma','POST',{},cookie);
   assert.equal(invoice.status,201);
   const day='2030-01-11';
-  const expenseBody={business_date:day,category:'housekeeping',department:'hotel',amount:350,
+  const financeDesk=await call('/api/finance/desk','GET',undefined,cookie);
+  assert.equal(financeDesk.status,200,'Authenticated hotel date review did not load');
+  const reviewed_host_date=financeDesk.data.report.business_date;
+  assert.match(reviewed_host_date,/^\d{4}-\d{2}-\d{2}$/);
+  const expenseBody={business_date:day,reviewed_host_date,acknowledge_other_date:day!==reviewed_host_date,
+    category:'housekeeping',department:'hotel',amount:350,
     method:'cash',payee:'Synthetic restart vendor',request_id:randomUUID()};
   const expense=await call('/api/finance/expenses','POST',expenseBody,cookie);
   assert.equal(expense.status,201);
