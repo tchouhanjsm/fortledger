@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
+import {mkdtempSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {openDatabase} from '../src/database.js';
 import {createApp} from '../src/server.js';
 import {createPasswordRecord} from '../src/auth.js';
@@ -163,13 +166,29 @@ test('category-only issued proforma permits only reviewed additions to physical 
   const afterPdf=await pdf(invoiceId);
   // PDFKit may regenerate creation metadata; compare visible text when Poppler
   // is installed, in addition to the portable exact snapshot assertion above.
-  const originalText=spawnSync('pdftotext',['-','-'],{input:originalPdf});
-  if(!originalText.error){
-    assert.equal(originalText.status,0);
-    const afterText=spawnSync('pdftotext',['-','-'],{input:afterPdf});
-    assert.equal(afterText.status,0);assert.deepEqual(afterText.stdout,originalText.stdout);
-    assert.match(afterText.stdout.toString(),/Unassigned - CP basis/);
-  }
+  // Use actual file paths instead of binary stdin/stdout, which is not
+  // portable across Windows Poppler builds. Only a missing executable skips
+  // extraction; an installed utility must successfully read both PDFs.
+  assert.equal(originalPdf.subarray(0,5).toString(),'%PDF-');
+  assert.equal(afterPdf.subarray(0,5).toString(),'%PDF-');
+  const pdfDir=mkdtempSync(join(tmpdir(),'fortledger-category-proforma-'));
+  try{
+    const extract=(name,pdfBuffer)=>{
+      const input=join(pdfDir,name+'.pdf'),output=join(pdfDir,name+'.txt');
+      writeFileSync(input,pdfBuffer);
+      const result=spawnSync('pdftotext',['-enc','UTF-8',input,output],{encoding:'utf8'});
+      if(result.error?.code==='ENOENT')return null;
+      if(result.error)throw result.error;
+      assert.equal(result.status,0,'pdftotext '+name+' failed: '+(result.stderr||result.stdout||result.signal||'no diagnostic'));
+      return readFileSync(output);
+    };
+    const originalText=extract('original',originalPdf);
+    if(originalText!==null){
+      const afterText=extract('after',afterPdf);
+      assert.deepEqual(afterText,originalText);
+      assert.match(afterText.toString(),/Unassigned - CP basis/);
+    }
+  }finally{rmSync(pdfDir,{recursive:true,force:true});}
   assert.equal(db.prepare("SELECT COUNT(*) n FROM operation_audit WHERE action='booking.updated' AND entity_id=?").get(id).n,3);
   const single=await create(booking('Synthetic single category','2027-01-20','2027-01-21',[],0,1));
   assert.equal((await request('/api/bookings/'+single+'/proforma','POST',{},owner)).status,201);
