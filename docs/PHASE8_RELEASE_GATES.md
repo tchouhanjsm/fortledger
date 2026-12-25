@@ -4,14 +4,14 @@
 This is an operating procedure for seven rooms, not a compliance certificate. Never upload real guest, financial or credential data to GitHub issues, PRs or CI.
 
 ## 1. Machine checks (safe to automate)
-From the installed FortLedger folder, run `npm run doctor`, `npm run recovery:drill` and `npm run release:check`. The release check intentionally returns a failure exit code while physical and accountant release gates are pending; do not turn this exit code off merely to make CI green. For a JSON status without private guest rows, use `npm run release:check -- --json`.
+On an installed Windows desktop, use **My Profile → Release readiness → Review release readiness** and **My Profile → Protected backups → Verify latest backup** as the owner. If the app cannot start, use **FortLedger tray → Copy startup diagnostic**, or the startup-error dialog, for the owner/technician. The bundled desktop does not require npm. In a tested source checkout, run `npm run doctor`, `npm run recovery:drill` and `npm run release:check` (or `npm run release:check -- --json` for status without private guest rows). The release check intentionally fails while physical and accountant gates are pending; never disable that gate just to make CI green.
 
 ## 2. Test recovery from actual encrypted backup
 1. Copy the encrypted ledger `.flbk` and its matching owner credential `.flba` together from the external drive into an offline verification folder. Keep the originals safe.
 2. Follow [operator handover](PHASE8_OPERATOR_HANDOVER.md) for the local passphrase prompt. Keep secrets out of command arguments, logs and screenshots.
-3. On the replacement device run `npm run recovery:encrypted-drill -- "/absolute/path/to/fortledger-backup.flbk" --replacement-device`. On the original host use `--require-owner-companion` instead to include the local checks.
+3. Use the [bundled-runtime rehearsal](PHASE8_OPERATOR_HANDOVER.md#2-rehearse-the-actual-encrypted-backup-without-replacing-live-data) on the new Windows device; on the original host use the same-host option there to require the owner-credential match. The npm recovery command is for a source checkout only.
 4. Require a successful temporary restore and confirmation that the original owner credential is recoverable. Stop if the companion is missing, mismatched or unreadable.
-5. Complete a physical Windows restore using the handover procedure. Sign in with the original owner account and verify rooms, ledger, restaurant payments, printed PDF and staff permissions. Use synthetic records for training.
+5. Complete a physical Windows restore using the [bundled-runtime replacement-device handover](PHASE8_OPERATOR_HANDOVER.md#3-real-replacement-windows-restoration--technician-led-physical-only). Sign in with the original owner account and verify rooms, ledger, restaurant payments, printed PDF and staff permissions. Use synthetic records for training.
 6. Preserve proof of the actual external-drive and replacement-machine test **outside GitHub**, signed by the responsible hotel operator. No real secrets or guest names in the proof.
 
 ## 3. Epson TM-T82 — real hardware checklist

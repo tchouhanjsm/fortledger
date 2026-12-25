@@ -11,46 +11,76 @@
 
 ## 2. Rehearse the actual encrypted backup without replacing live data
 
-Open PowerShell in the recovery checkout with dependencies installed. On a replacement PC, the rehearsal can use the encrypted pair directly before any local ledger or owner account has been created. Fetch the matching `.flbk` and `.flba` from independent storage and supply the separately retained passphrase when prompted.
+For the installed desktop package, the technician can use the bundled runtime directly. On a replacement PC, first install the approved package without launching it or creating an owner account (see section 3). Fetch the matching `.flbk` and `.flba` from independent storage and supply the separately retained passphrase when prompted. For an existing source checkout with tested dependencies, use its Node 22 executable instead; the existing `windows-recovery-rehearsal.ps1` wrapper is checkout-only.
 
 ```powershell
+$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath (Join-Path $env:LOCALAPPDATA 'Programs\FortLedger')
+$backup = 'E:\FortLedgerBackups\fortledger-example.flbk'
 $backupSecret = Read-Host 'Backup passphrase' -AsSecureString
 try {
   $env:FORTLEDGER_BACKUP_PASSPHRASE = [Net.NetworkCredential]::new('', $backupSecret).Password
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\windows-recovery-rehearsal.ps1 -ReplacementDevice -BackupFile 'E:\FortLedgerBackups\fortledger-example.flbk'
+  & .\node.exe .\src\encrypted-recovery-drill.js $backup --replacement-device
+  if ($LASTEXITCODE -ne 0) { throw 'Encrypted pair rehearsal failed. Stop.' }
 } finally {
   Remove-Item Env:\FORTLEDGER_BACKUP_PASSPHRASE -ErrorAction SilentlyContinue
   $backupSecret.Dispose()
 }
 ```
 
-Replace the example file with the **actual absolute backup path**. The helper restores the candidate into disposable private storage, checks all table rows, and authenticates the matching owner companion. A missing or tampered companion fails the replacement-device check. On the source PC, omit `-ReplacementDevice` to also check for the existing local ledger and owner credential file. This rehearsal cleans up its scratch files and leaves both the hotel installation and backup pair untouched. A successful rehearsal checks the encrypted artifacts. Verify the original owner login during the physical restore below.
+Replace the example file with the **actual absolute backup path**. The helper restores the candidate into disposable private storage, checks all table rows, and authenticates the matching owner companion. A missing or tampered companion fails the replacement-device check. On the original packaged host, set `$env:FORTLEDGER_DATA_DIR = Join-Path $env:LOCALAPPDATA 'FortLedger\data'` in this private session and replace `--replacement-device` with `--require-owner-companion` to match the recovered owner credential to the current original account. The original database must remain untouched. This rehearsal cleans up its scratch files and leaves both the hotel installation and backup pair untouched. A successful rehearsal checks the encrypted artifacts. Verify the original owner login during the physical restore below.
 
 **Required human evidence:** date, device, source storage description, backup filename (not guest data or secret), approximate age, recovered seven-room count, and whether synthetic invoices/restaurant records are present. Never record the passphrase.
 
-## 3. Real replacement-Windows restoration — must happen physically
+## 3. Real replacement-Windows restoration — technician-led, physical only
 
-1. On a **different Windows 10/11 computer** with Node 22, install FortLedger using `docs/WINDOWS_SETUP.md`. Keep the app stopped; do not create real new bookings before restoration.
-2. Obtain an independent copy of the encrypted backup, a *separate* secure copy of `admin-auth.json`, and the passphrase. Confirm the original/source hotel computer and its data have not been changed.
-3. Decrypt into a **new candidate path**, never an existing live SQLite path:
+For the desktop package, use its bundled Node runtime and existing recovery helpers; do not install Git, npm or a second Node runtime. If the original installation is a legacy source checkout, the same Node helpers can be run from that checkout with its tested dependencies, but **do not run fresh owner setup** first. This procedure is only for a different Windows machine with a new private Windows user profile. It is not an in-place restore or a staff self-service repair.
 
-```powershell
-$env:FORTLEDGER_DATA_DIR = Join-Path $env:LOCALAPPDATA 'FortLedger\data'
-$env:FORTLEDGER_BACKUP_PASSPHRASE = Read-Host 'Backup passphrase'
-npm.cmd run backup:decrypt -- 'E:\FortLedgerBackups\fortledger-example.flbk' 'C:\FortLedgerRecovery\candidate.sqlite'
-```
-
-4. With FortLedger **stopped**, restore via the existing explicit `--confirm` command, pointing to the intended persistent data location:
+1. Preserve the source machine untouched. Copy the authenticated matching `.flbk` and `.flba` pair from independently protected storage to a private local verification folder. Keep the originals and obtain the separately retained passphrase. A new paired backup does not need a separate unencrypted owner hash file. Legacy database-only backups are incomplete and must be reviewed separately.
+2. On the replacement PC, install the exact approved Windows desktop package. **Leave both “Open FortLedger in my browser when I sign in to Windows” and the final “Open FortLedger” checkbox unchecked.** Do not open the shortcut or create an owner password. If FortLedger has already run, stop and have the technician review the existing data; never clear it or run these commands against it.
+3. With the application stopped, use the following PowerShell 5.1 procedure from that replacement Windows account. The bundled runtime handles the encrypted rehearsal, then decrypts both artifacts into a unique sibling staging directory. Only a successful pair is moved into the new persistent data location; an existing data path or unexpected failure must stop recovery. Keep the technician present; do not open FortLedger or run setup during these steps.
 
 ```powershell
-npm.cmd run restore -- 'C:\FortLedgerRecovery\candidate.sqlite' "$env:FORTLEDGER_DATA_DIR\fortledger.sqlite" --confirm
+$ErrorActionPreference = 'Stop'
+$program = Join-Path $env:LOCALAPPDATA 'Programs\FortLedger'
+$profile = Join-Path $env:LOCALAPPDATA 'FortLedger'
+$data = Join-Path $profile 'data'
+$backup = 'E:\FortLedgerBackups\fortledger-example.flbk' # actual absolute path
+if (Test-Path -LiteralPath $profile) {
+  throw 'Existing FortLedger profile. Stop; do not overwrite or delete any files.'
+}
+if (-not (Test-Path -LiteralPath (Join-Path $program 'node.exe') -PathType Leaf)) {
+  throw 'Approved bundled runtime missing.'
+}
+if (@(Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue).Count) {
+  throw 'Port 3000 is in use. Stop; have the technician inspect the running application.'
+}
+Set-Location -LiteralPath $program
+$backupSecret = Read-Host 'Backup passphrase' -AsSecureString
+try {
+  $env:FORTLEDGER_BACKUP_PASSPHRASE = [Net.NetworkCredential]::new('', $backupSecret).Password
+  & .\node.exe .\src\encrypted-recovery-drill.js $backup --replacement-device
+  if ($LASTEXITCODE -ne 0) { throw 'Encrypted pair rehearsal failed. Stop.' }
+  New-Item -ItemType Directory -Path $profile | Out-Null
+  $stage = Join-Path $profile ('recovery-' + [Guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $stage | Out-Null
+  & .\node.exe --input-type=module -e "import path from 'node:path'; import {decryptBackupFile,decryptEncryptedCredentialCompanion} from './src/encrypted-backups.js'; const [backup,stage]=process.argv.slice(1); const secret=process.env.FORTLEDGER_BACKUP_PASSPHRASE; decryptBackupFile(backup,path.join(stage,'fortledger.sqlite'),secret); if(!decryptEncryptedCredentialCompanion(backup,path.join(stage,'admin-auth.json'),secret)) throw new Error('Owner companion missing');" $backup $stage
+  if ($LASTEXITCODE -ne 0) { throw 'Pair decryption failed. Stop and protect the staging directory.' }
+  [IO.Directory]::Move($stage, $data)
+  Write-Host 'Restored encrypted pair to the new profile. Original login still needs verification.'
+} finally {
+  Remove-Item Env:\FORTLEDGER_BACKUP_PASSPHRASE -ErrorAction SilentlyContinue
+  $backupSecret.Dispose()
+}
 ```
 
-5. Restore `admin-auth.json` from its verified separately protected copy **only on the replacement machine**, with access restricted to the hotel owner. Do **not** run setup-auth to overwrite a working original credential hash. Delete only disposable candidate files after inspection; never delete safety copies blindly.
-6. Run `npm.cmd run doctor`, launch with `scripts/windows-start.ps1`, and verify login, seven physical rooms, a synthetic reservation, proforma, payment history, restaurant folio and permissions. Note actual restore time and who verified it.
-7. **If anything differs:** stop. Do not start new hotel operations or replace the original. Record the fault privately and keep both copies of data.
+The secret is read with a masked prompt, passed to the bundled runtime through the temporary process environment and cleared afterward; it is not part of the command arguments, command history or console output. The recovered database and owner hash are now **unencrypted live application data** inside the new private Windows user profile; SQLite validation may also create its own WAL/SHM sidecars. Move the complete staged directory together and never manually remove those files. Protect it with Windows permissions and disk encryption. If anything fails, leave the original encrypted files unchanged; any partial staging data is private and must be inspected securely by the technician. Do not rerun by deleting an existing profile or moving a partial pair into place.
 
-An automated scratch rehearsal cannot prove this real replacement-device step.
+4. Open the new FortLedger desktop shortcut. Expect the normal login, **not** new owner setup. Have the owner enter the original password privately (the password at the time of the chosen backup). Check the seven physical rooms, known booking/invoice numbers, historic restaurant and payment totals and staff permissions against the recorded backup date; do not create new real hotel records on both computers.
+5. Configure independent backup storage through **FortLedger tray → Configure encrypted backups (owner)** using the separately retained passphrase and the replacement PC's approved protected storage. Restart safely and then use **My Profile → Protected backups → Verify latest backup**. The original PC's CurrentUser-DPAPI settings do not transfer to the replacement account.
+6. Record actual restore time, account login result, device/operator and discrepancy check privately. If anything differs, stop. Never reset the original owner password, replace the source machine's database or continue live transactions on two ledgers.
+
+An automated scratch rehearsal cannot prove this real replacement-device step. The physical gate remains pending until this procedure is completed and witnessed.
 
 ## 4. Epson TM-T82 receipt-paper acceptance — physical only
 
