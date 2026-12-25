@@ -6,6 +6,10 @@ import {createApp} from '../src/server.js';
 import {createPasswordRecord} from '../src/auth.js';
 import {createStaff} from '../src/staff.js';
 import {importMenuCsv,createRestaurantBill} from '../src/restaurant.js';
+import {dailyCollections,dailyCashbook} from '../src/daily-collections.js';
+import {createDailyClose,getDailyClose} from '../src/daily-close.js';
+import {hotelBusinessDate} from '../src/hotel-clock.js';
+import {randomUUID} from 'node:crypto';
 
 export async function runRestaurantCorrectionCasesSmoke(browser){
   for(const width of [390,1440]){
@@ -14,6 +18,10 @@ export async function runRestaurantCorrectionCasesSmoke(browser){
     const bill=createRestaurantBill(db,{payment_method:'cash',
       items:[{menu_item_id:1,quantity:2}]});
     const saved=db.prepare('SELECT * FROM restaurant_bills WHERE id=?').get(bill.id);
+    const day=hotelBusinessDate(),collections=dailyCollections(db,day),cashbook=dailyCashbook(db,day);
+    createDailyClose(db,{business_date:day,request_id:randomUUID(),opening_cash:0,counted_cash:160,
+      reviewed_methods:collections.by_method},{id:0,username:'owner',role:'owner'});
+    const close=getDailyClose(db,day);
     const managerPass='synthetic-manager-correction-password';
     const ownerPass='synthetic-owner-correction-password';
     createStaff(db,{username:'case-manager',display_name:'Correction Manager',role:'manager',
@@ -46,9 +54,84 @@ export async function runRestaurantCorrectionCasesSmoke(browser){
       await panel.getByRole('button',{name:'Calculate impact'}).click();
       await panel.getByText('Estimated correction:').waitFor({state:'visible'});
       assert.match(await panel.locator('.restaurant-correction-result').textContent(),/80\.00/);
-      await panel.getByRole('button',{name:'Record case for owner review'}).click();
+      let expectedCases=1;
+      if(width===390){
+        const caseRoute='**/api/restaurant/bills/'+bill.id+'/correction-cases';
+        const lookupRoute='**/api/restaurant/correction-cases/request/*';
+        let originalId;
+        await page.route(caseRoute,async route=>{
+          if(route.request().method()!=='POST')return route.continue();
+          originalId=route.request().postDataJSON().request_id;
+          const recorded=await route.fetch();assert.equal(recorded.status(),201);
+          await route.abort('failed');
+        });
+        await page.route(lookupRoute,route=>route.abort('failed'));
+        await panel.getByRole('button',{name:'Record case for owner review'}).click();
+        await panel.getByText(/Case save not confirmed/).waitFor();
+        assert.equal(db.prepare('SELECT COUNT(*) n FROM restaurant_correction_cases').get().n,1);
+        const pending=await page.evaluate(()=>Object.entries(localStorage).filter(([key])=>key.startsWith('fortledger.restaurant-correction.pending.')));
+        assert.equal(pending.length,1);assert.equal(pending[0][1],originalId);
+        assert.ok(pending[0][0].endsWith('.'+bill.id));
+        assert.doesNotMatch(JSON.stringify(pending),/Guest received|80\.00|Tea/);
+        await page.unrouteAll();
+        // A genuine staff handoff on the same browser cannot consume another
+        // operator's opaque pending reference. Ordinary owner history remains available.
+        await page.click('#logout');await page.waitForURL(base+'/login.html');
+        await signIn(page,'owner',ownerPass);await panel.locator('summary').click();
+        assert.equal(await panel.getByRole('button',{name:'Acknowledge recovered case'}).isVisible(),false);
+        assert.equal(await panel.getByRole('button',{name:'Check earlier case'}).isVisible(),false);
+        assert.equal(await page.evaluate(key=>localStorage.getItem(key),pending[0][0]),originalId);
+        await page.click('#logout');await page.waitForURL(base+'/login.html');
+        await signIn(page,'case-manager',managerPass);await panel.locator('summary').click();
+        await panel.getByText(/Previous case #.*recovered/).waitFor();
+        assert.equal(db.prepare('SELECT COUNT(*) n FROM restaurant_correction_cases').get().n,1);
+        assert.equal(await panel.getByRole('button',{name:'Calculate impact'}).isDisabled(),true);
+        assert.equal(await page.evaluate(key=>localStorage.getItem(key),pending[0][0]),originalId);
+        // Reload once more before acknowledgement. The original remains
+        // recoverable and no POST is sent during recovery.
+        await page.reload();await panel.locator('summary').click();
+        await panel.getByText(/Previous case #.*recovered/).waitFor();
+        await panel.getByRole('button',{name:'Acknowledge recovered case'}).click();
+        await panel.getByText(/acknowledged/).waitFor();
+        assert.equal(await page.evaluate(key=>localStorage.getItem(key),pending[0][0]),null);
+        // Legitimate separate review of the same source line is still allowed.
+        await panel.locator('input[type=checkbox]').check();await panel.locator('input[type=number]').fill('1');
+        await panel.locator('textarea').first().fill('Separate later service concern for same tea');
+        await panel.getByRole('button',{name:'Calculate impact'}).click();
+        await panel.getByRole('button',{name:'Record case for owner review'}).click();
+        await panel.getByText(/recorded for owner review/).waitFor();expectedCases++;
+        // If no write occurred, no fresh reference may be substituted. Close
+        // and reopen, rereview and explicitly retry with the original UUID.
+        await panel.locator('textarea').first().fill('Synthetic unrecorded request after interruption');
+        await panel.getByRole('button',{name:'Calculate impact'}).click();
+        let missingId;
+        await page.route(caseRoute,route=>{
+          if(route.request().method()!=='POST')return route.continue();
+          missingId=route.request().postDataJSON().request_id;return route.abort('failed');
+        });
+        await panel.getByRole('button',{name:'Record case for owner review'}).click();
+        await panel.getByText(/Case save not confirmed/).waitFor();
+        assert.equal(db.prepare('SELECT COUNT(*) n FROM restaurant_correction_cases').get().n,expectedCases);
+        assert.equal(await page.evaluate(key=>localStorage.getItem(key),pending[0][0]),missingId);
+        await page.unrouteAll();await panel.locator('summary').click();await panel.locator('summary').click();
+        await panel.getByText(/No saved case was found/).waitFor();
+        await panel.getByRole('button',{name:'Calculate impact'}).click();
+        await page.route(caseRoute,route=>{
+          if(route.request().method()!=='POST')return route.continue();
+          assert.equal(route.request().postDataJSON().request_id,missingId);
+          return route.continue();
+        });
+        page.once('dialog',dialog=>dialog.accept());
+        await panel.getByRole('button',{name:'Record case for owner review'}).click();
+        await panel.getByText(/recorded for owner review/).waitFor();expectedCases++;
+        assert.equal(await page.evaluate(key=>localStorage.getItem(key),pending[0][0]),null);
+        await page.unrouteAll();
+        console.log('PASS: correction case survives lost committed response and lookup, actor handoff, reload and acknowledgement; unrecorded retry retains original opaque ID');
+      }else{
+        await panel.getByRole('button',{name:'Record case for owner review'}).click();
+      }
       await page.waitForFunction(()=>document.querySelector('.restaurant-correction-case-card')?.textContent?.includes('awaiting owner'));
-      assert.equal(db.prepare('SELECT COUNT(*) n FROM restaurant_correction_cases').get().n,1);
+      assert.equal(db.prepare('SELECT COUNT(*) n FROM restaurant_correction_cases').get().n,expectedCases);
       assert.equal(db.prepare('SELECT COUNT(*) n FROM restaurant_correction_case_reviews').get().n,0);
       assert.deepEqual(db.prepare('SELECT * FROM restaurant_bills WHERE id=?').get(bill.id),saved);
       assert.equal(await panel.getByRole('button',{name:'Record owner decision'}).count(),0);
@@ -63,14 +146,20 @@ export async function runRestaurantCorrectionCasesSmoke(browser){
       const ownerPanel=ownerCard.locator('.restaurant-correction-review');
       await ownerPanel.locator('summary').click();
       await ownerPanel.getByRole('button',{name:'View correction case history'}).click();
-      await ownerPanel.locator('.restaurant-correction-case-card').waitFor({state:'visible'});
-      await ownerPanel.locator('select').selectOption('needs_accountant');
-      await ownerPanel.locator('.restaurant-correction-case-card textarea').fill(
+      const originalCard=ownerPanel.locator('.restaurant-correction-case-card').filter({hasText:'Guest received only one tea'});
+      await originalCard.waitFor({state:'visible'});
+      await originalCard.locator('select').selectOption('needs_accountant');
+      await originalCard.locator('textarea').fill(
         'Accountant must review tax and payment treatment');
-      await ownerPanel.getByRole('button',{name:'Record owner decision'}).click();
-      await ownerPage.waitForFunction(()=>document.querySelector('.restaurant-correction-case-card')?.textContent?.includes('needs accountant'));
+      await originalCard.getByRole('button',{name:'Record owner decision'}).click();
+      await originalCard.getByText(/Owner decision: needs accountant/).waitFor();
       assert.equal(db.prepare('SELECT COUNT(*) n FROM restaurant_correction_case_reviews').get().n,1);
       assert.deepEqual(db.prepare('SELECT * FROM restaurant_bills WHERE id=?').get(bill.id),saved);
+      assert.deepEqual(dailyCollections(db,day),collections);
+      assert.deepEqual(dailyCashbook(db,day),cashbook);
+      assert.deepEqual(getDailyClose(db,day),close);
+      assert.equal(db.prepare('SELECT COUNT(*) n FROM payments').get().n,0);
+      assert.equal(db.prepare('SELECT COUNT(*) n FROM restaurant_settlements').get().n,0);
       assert.deepEqual(errors,[],'No UI runtime failures at '+width+'px');
       console.log('PASS: manager saves nonfinancial correction case, owner records immutable disposition at '+width+'px');
     }finally{

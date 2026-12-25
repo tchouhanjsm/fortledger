@@ -3685,14 +3685,36 @@ function restaurantCorrectionReviewPanel(bill){
   const controls=label('div',undefined,'restaurant-history-actions');
   const estimate=label('button','Calculate impact','secondary');estimate.type='button';
   const submit=label('button','Record case for owner review','primary');submit.type='button';submit.hidden=true;
-  controls.append(estimate,submit);panel.append(controls);
+  const recover=label('button','Check earlier case','secondary');recover.type='button';recover.hidden=true;
+  const acknowledge=label('button','Acknowledge recovered case','secondary');acknowledge.type='button';acknowledge.hidden=true;
+  controls.append(estimate,submit,recover,acknowledge);panel.append(controls);
   const outcome=label('div',undefined,'restaurant-correction-result');
   outcome.setAttribute('role','status');outcome.setAttribute('aria-live','polite');panel.append(outcome);
   const history=label('div',undefined,'restaurant-correction-case-history');
   const reload=label('button','View correction case history','secondary');reload.type='button';
   panel.append(reload,history);
-  let pendingCase=null;
-  const invalidate=()=>{pendingCase=null;submit.hidden=true;outcome.replaceChildren();};
+  const actorId=currentUser.id,key=opaqueIntentKey('restaurant-correction','restaurant.correction.request',bill.id);
+  let pendingCase=null,checkedMissing=null,recoveredCase=null,busy=false;
+  const fields=[reason,...choices.flatMap(({box,qty})=>[box,qty])];
+  const checkActor=()=>{
+    if(currentUser?.id!==actorId||!can('restaurant.correction.request'))
+      throw new Error('Signed-in operator changed; reopen this receipt before continuing.');
+  };
+  const pendingReference=()=>localStorage.getItem(key);
+  const updateControls=()=>{
+    const reference=pendingReference();
+    const unresolved=Boolean(reference&&reference!==checkedMissing);
+    for(const field of fields)field.disabled=busy||unresolved;
+    estimate.disabled=busy||unresolved;
+    submit.disabled=busy||unresolved;
+    recover.hidden=!reference||Boolean(recoveredCase);
+    recover.disabled=busy;
+    acknowledge.hidden=!recoveredCase;acknowledge.disabled=busy;
+  };
+  const invalidate=()=>{
+    pendingCase=null;submit.hidden=true;
+    if(!pendingReference())outcome.replaceChildren();
+  };
   reason.addEventListener('input',invalidate);
   for(const {box,qty} of choices){box.addEventListener('change',invalidate);qty.addEventListener('input',invalidate);}
   const loadCases=async()=>{
@@ -3747,48 +3769,115 @@ function restaurantCorrectionReviewPanel(bill){
     finally{reload.disabled=false;}
   };
   reload.onclick=loadCases;
-  estimate.onclick=async()=>{
+  const lookup=reference=>api('/api/restaurant/correction-cases/request/'+encodeURIComponent(reference)+
+    '?bill_id='+encodeURIComponent(bill.id),{cache:'no-store'});
+  const showRecovered=(entry,reference)=>{
+    if(!entry||entry.bill_id!==bill.id||entry.actor_id!==actorId||entry.request_id!==reference)
+      throw new Error('The original correction case could not be verified.');
+    recoveredCase={entry,reference};checkedMissing=null;pendingCase=null;submit.hidden=true;
+    outcome.replaceChildren(label('strong','Previous case #'+entry.id+' recovered. No new case recorded.'),
+      label('p',entry.proposal.reason+' · Proposed '+money(entry.proposal.proposed_gross_paise)),
+      label('p','Review the original case below, then acknowledge it before starting a separate correction.'));
+  };
+  const inspectPending=async()=>{
+    const reference=pendingReference();
+    if(!reference){checkedMissing=null;recoveredCase=null;return;}
+    checkActor();
+    const result=await lookup(reference);
+    if(result.recorded===true){
+      showRecovered(result.case,reference);
+      await loadCases();
+    }else if(result.recorded===false){
+      checkedMissing=reference;recoveredCase=null;pendingCase=null;submit.hidden=true;
+      outcome.replaceChildren(label('p','No saved case was found. Re-enter the original reason and quantities, calculate impact and explicitly retry using the same reference.'));
+    }else throw new Error('Earlier case lookup could not be verified.');
+  };
+  const showUncertain=error=>{
+    outcome.replaceChildren(label('p','Case save not confirmed: '+error.message+
+      '. Check earlier case before submitting another correction.','error'));
+    pendingCase=null;submit.hidden=true;checkedMissing=null;recoveredCase=null;
+  };
+  const runBusy=async run=>{
+    if(busy)return;busy=true;
+    try{updateControls();await run();}
+    catch(error){showUncertain(error);}
+    finally{busy=false;try{updateControls();}catch(error){estimate.disabled=true;submit.disabled=true;showUncertain(error);}}
+  };
+  recover.onclick=()=>runBusy(()=>withOpaqueIntent(key,inspectPending,{readOnly:true}));
+  panel.addEventListener('toggle',()=>{
+    if(panel.open)void runBusy(async()=>{
+      if(pendingReference())await withOpaqueIntent(key,inspectPending,{readOnly:true});
+    });
+  });
+  acknowledge.onclick=()=>runBusy(()=>withOpaqueIntent(key,async()=>{
+    checkActor();
+    const known=recoveredCase;
+    if(!known||pendingReference()!==known.reference){
+      await inspectPending();return;
+    }
+    acknowledgeOpaqueIntent(key,known.reference);
+    recoveredCase=null;checkedMissing=null;reason.value='';
+    for(const {box,qty,index} of choices){box.checked=false;qty.value=String(bill.items[index].quantity);}
+    outcome.replaceChildren(label('p','Previous case #'+known.entry.id+' acknowledged. You may review a separate correction.'));
+  }));
+  estimate.onclick=()=>runBusy(async()=>{
+    checkActor();
+    const reference=pendingReference();
+    if(reference&&reference!==checkedMissing){
+      await withOpaqueIntent(key,inspectPending,{readOnly:true});return;
+    }
     const lines=choices.filter(entry=>entry.box.checked)
       .map(entry=>({line_index:entry.index,quantity:Number(entry.qty.value)}));
     outcome.replaceChildren();submit.hidden=true;pendingCase=null;
-    estimate.disabled=true;
     try{
       const intent={reason:reason.value,lines};
       const result=await api('/api/restaurant/bills/'+bill.id+'/correction-preview',
         {method:'POST',body:JSON.stringify(intent)});
-      pendingCase={...intent,request_id:crypto.randomUUID()};
+      pendingCase={intent,reference};
       outcome.append(label('strong','Estimated correction: '+money(result.proposed_gross_paise)),
         label('p','Historic tax component: '+money(result.proposed_tax_paise)+
           ' · unchanged original receipt: '+money(result.source_total_paise)));
+      if(reference)outcome.append(label('p','Retry the original unconfirmed case using its existing reference.'));
       outcome.append(label('p','Recording a case only creates an internal review request; it cannot issue a tax credit or transfer money.','muted'));
       for(const blocker of result.blockers)outcome.append(label('p','• '+blocker,'muted'));
       submit.hidden=false;
     }catch(error){outcome.append(label('p',error.message,'error'));}
-    finally{estimate.disabled=false;}
-  };
-  submit.onclick=async()=>{
-    if(!pendingCase)return;
-    submit.disabled=true;
+  });
+  submit.onclick=()=>runBusy(()=>withOpaqueIntent(key,async()=>{
+    checkActor();
+    const reviewed=pendingCase;
+    if(!reviewed)return;
+    let reference=pendingReference();
+    if(reference!==reviewed.reference){
+      pendingCase=null;submit.hidden=true;
+      if(reference)await inspectPending();
+      else outcome.replaceChildren(label('p','The earlier case changed in another tab. Calculate impact again before recording.'));
+      return;
+    }
+    if(reference){
+      const prior=await lookup(reference);
+      if(prior.recorded===true){showRecovered(prior.case,reference);await loadCases();return;}
+      if(prior.recorded!==false)throw new Error('Earlier case lookup could not be verified.');
+      if(!confirm('No saved case was found. Confirm these are the original reason and quantities and retry using the same reference?'))return;
+    }else reference=retainOpaqueIntent(key);
+    let saved;
     try{
-      let recorded;
-      try{
-        recorded=await api('/api/restaurant/bills/'+bill.id+'/correction-cases',
-          {method:'POST',body:JSON.stringify(pendingCase)});
-      }catch(error){
-        if(!(error instanceof TypeError))throw error;
-        // Lost POST response: inspect durable request identity before another POST.
-        const lookup=await api('/api/restaurant/correction-cases/request/'+pendingCase.request_id);
-        if(!lookup.recorded)throw error;
-        recorded=lookup.case;
-      }
-      submit.hidden=true;pendingCase=null;
-      outcome.append(label('p','Case #'+recorded.id+' recorded for owner review. No saved bill, payment or GST amount was changed.'));
-      await loadCases();
+      saved=await api('/api/restaurant/bills/'+bill.id+'/correction-cases',
+        {method:'POST',body:JSON.stringify({...reviewed.intent,request_id:reference,expected_actor_id:actorId})});
     }catch(error){
-      outcome.append(label('p','Case save not confirmed: '+error.message+
-        '. Retry without changing this form to reuse the original request ID.','error'));
-    }finally{submit.disabled=false;}
-  };
+      const prior=await lookup(reference);
+      if(prior.recorded!==true)throw error;
+      showRecovered(prior.case,reference);await loadCases();return;
+    }
+    if(saved.already_recorded){showRecovered(saved,reference);await loadCases();return;}
+    if(saved.bill_id!==bill.id||saved.actor_id!==actorId||saved.request_id!==reference||!Number.isSafeInteger(saved.id))
+      throw new Error('Correction response could not be verified.');
+    acknowledgeOpaqueIntent(key,reference);
+    checkedMissing=null;pendingCase=null;submit.hidden=true;
+    outcome.append(label('p','Case #'+saved.id+' recorded for owner review. No saved bill, payment or GST amount was changed.'));
+    await loadCases();
+  }));
+  try{updateControls();}catch(error){estimate.disabled=true;submit.disabled=true;showUncertain(error);}
   return panel;
 }
 function renderRestaurantHistory(){

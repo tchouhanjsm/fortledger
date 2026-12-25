@@ -179,9 +179,12 @@ export function restaurantCorrectionInbox(db,actor,{status='open',offset=0,limit
     items,financial_entries_written:false,gst_credit_notes_issued:false,refunds_sent:false};
 }
 
-export function restaurantCorrectionRequest(db,requestId){
+export function restaurantCorrectionRequest(db,requestId,actor,{billId=null}={}){
   requestKey(requestId);
-  const row=db.prepare('SELECT id FROM restaurant_correction_cases WHERE request_id=?').get(requestId);
+  actorCheck(actor,['owner','manager']);
+  if(billId!==null&&(!Number.isSafeInteger(billId)||billId<1))throw new Error('Invalid saved bill ID');
+  const row=db.prepare('SELECT id FROM restaurant_correction_cases WHERE request_id=? AND actor_id=? AND (? IS NULL OR bill_id=?)')
+    .get(requestId,actor.id,billId,billId);
   return row?{recorded:true,case:caseById(db,row.id)}:{recorded:false};
 }
 export function submitRestaurantCorrectionCase(db,billId,input,actor){

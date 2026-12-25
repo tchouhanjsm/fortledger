@@ -49,7 +49,7 @@ test('case queue persists, is append-only, cannot double-post and leaves every f
       {...created,already_recorded:true});
     assert.throws(()=>submitRestaurantCorrectionCase(db,bill.id,{...req,reason:'Another separate reason for correction'},manager),
       /different details/);
-    assert.equal(restaurantCorrectionRequest(db,req.request_id).recorded,true);
+    assert.equal(restaurantCorrectionRequest(db,req.request_id,manager,{billId:bill.id}).recorded,true);
     assert.equal(listRestaurantCorrectionCases(db,bill.id).length,1);
     assert.deepEqual(db.prepare('SELECT * FROM restaurant_bills WHERE id=?').get(bill.id),snapshot);
     assert.deepEqual(getGuestFolio(db,booking),folio);
@@ -137,7 +137,12 @@ test('authenticated HTTP: manager submits cases, owner reviews, cashier and fron
       'Cashier can read ordinary saved receipts but not manager correction cases');
     assert.equal((await api(route,{cookie:users.frontdesk})).status,403);
     const lookup='/api/restaurant/correction-cases/request/'+input.request_id;
-    assert.equal((await api(lookup,{cookie:users.manager})).data.case.id,created.data.id);
+    assert.equal((await api(lookup+'?bill_id='+bill.id,{cookie:users.manager})).data.case.id,created.data.id);
+    assert.equal((await api(lookup+'?bill_id='+(bill.id+1),{cookie:users.manager})).data.recorded,false);
+    assert.equal((await api(lookup,{cookie:ownerCookie})).data.recorded,false,'Owner has ordinary case history, not this operator’s pending reference');
+    assert.equal((await api(route,{cookie:ownerCookie})).data[0].id,created.data.id);
+    assert.equal((await api(route,{method:'POST',body:{...input,request_id:randomUUID(),expected_actor_id:0},cookie:users.manager})).status,409);
+
     assert.equal((await api(lookup,{cookie:users.cashier})).status,403);
     const reviewRoute='/api/restaurant/correction-cases/'+created.data.id+'/review';
     const review={request_id:randomUUID(),disposition:'needs_accountant',
