@@ -180,6 +180,14 @@ try{
   assert.equal(await expenses.locator('[name=amount]').inputValue(),'');
   await expenses.locator('[name=amount]').fill('950.00');
   await expenses.locator('[name=payee]').fill('Retry test');
+  let warning='';
+  page.once('dialog',dialog=>{warning=dialog.message();return dialog.dismiss();});
+  await expenses.locator('button[type=submit]').click();
+  await page.waitForFunction(()=>document.querySelector('#expense-message').textContent.includes('No new entry submitted'));
+  assert.match(warning,/PV-.*950.*Retry test/);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM expenses').get().n,expenseCount);
+  assert.equal(await expenses.locator('[name=amount]').inputValue(),'950.00');
+  page.once('dialog',dialog=>dialog.accept());
   await expenses.locator('button[type=submit]').click();
   await page.waitForFunction(()=>document.querySelector('#expense-message').textContent.includes('Expense saved.'));
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM expenses').get().n,expenseCount+1);

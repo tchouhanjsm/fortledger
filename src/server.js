@@ -347,9 +347,14 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
     try{
       if(req.body.expected_actor_id!==undefined&&req.body.expected_actor_id!==req.actor.id)
         return res.status(409).json({error:'Signed-in operator changed; nothing recorded.'});
-      const saved=recordExpense(db,req.body,req.actor,{hostDate:businessDate||hotelBusinessDate,requireDateReview:Boolean(authRecord)});
+      const saved=recordExpense(db,req.body,req.actor,{hostDate:businessDate||hotelBusinessDate,requireDateReview:Boolean(authRecord),checkVendor:true});
       res.status(saved.already_recorded?200:201).json(saved);
-    }catch(error){if(error.code==='STALE_EXPENSE_DATE')return res.status(409).json({error:error.message});next(error);}
+    }catch(error){
+      if(error.code==='REVIEW_VENDOR_PAYMENT')
+        return res.status(409).json({error:error.message,code:error.code,voucher:error.voucher});
+      if(error.code==='STALE_EXPENSE_DATE')return res.status(409).json({error:error.message});
+      next(error);
+    }
   });
   // One read transaction pins the summary and open register to the same ledger snapshot.
   app.get('/api/finance/desk',(req,res,next)=>{

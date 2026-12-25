@@ -36,7 +36,7 @@ export function expenseDate(value){
     throw new Error('Use a valid YYYY-MM-DD expense date');
   return value;
 }
-export function recordExpense(db,input,actor,{hostDate,requireDateReview=false}={}){
+export function recordExpense(db,input,actor,{hostDate,requireDateReview=false,checkVendor=false}={}){
   if(!actor||!input||typeof input!=='object'||Array.isArray(input))throw new Error('Invalid expense details');
   const business_date=expenseDate(input.business_date);
   const category=input.category,method=input.method;
@@ -73,14 +73,27 @@ export function recordExpense(db,input,actor,{hostDate,requireDateReview=false}=
       if(business_date!==today&&input.acknowledge_other_date!==true)
         throw new Error('Confirm the selected expense date differs from the current hotel business date.');
     }
+    // A fresh request from a second desk can represent the same real payout.
+    // Acknowledge the latest voucher only. The original request still replays above.
+    let previous;
+    if(checkVendor&&payee){
+      previous=db.prepare(`SELECT id,method,department FROM expenses
+        WHERE business_date=? AND amount_paise=? AND payee=? COLLATE NOCASE
+        ORDER BY id DESC LIMIT 1`).get(business_date,amount_paise,payee);
+      if(previous&&input.reviewed_voucher_id!==previous.id)
+        throw Object.assign(new Error('A matching vendor payment already exists.'),{
+          code:'REVIEW_VENDOR_PAYMENT',voucher:previous
+        });
+    }
     const inserted=db.prepare(`INSERT INTO expenses
       (business_date,category,amount_paise,method,payee,note,request_id,actor_id,actor_username,department)
       VALUES(?,?,?,?,?,?,?,?,?,?)`).run(business_date,category,amount_paise,method,payee,note,
       request_id,actor.id,actor.username,department);
     const id=Number(inserted.lastInsertRowid);
-    recordAudit(db,actor,'expense.recorded','expense',id,{business_date,category,amount_paise,method,department});
+    recordAudit(db,actor,'expense.recorded','expense',id,{business_date,category,amount_paise,method,department,
+      ...(previous?{reviewed_voucher_id:previous.id}:{})});
     return {...db.prepare('SELECT * FROM expenses WHERE id=?').get(id),already_recorded:false};
-  })();
+  }).immediate();
 }
 export function listExpenses(db,date){
   date=expenseDate(date);
