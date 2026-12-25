@@ -108,7 +108,8 @@ function applyWorkspaceView(){
   if(currentUser?.unsecured_fixture&&view==='restaurant')shown.add('restaurant-admin');
   for(const id of ['dashboard','stats','calendar','bookings','guests','rooms','invoices','restaurant','restaurant-admin','business-settings','roadmap','profile']){
     const panel=document.getElementById(id);
-    if(panel)panel.hidden=!shown.has(id);
+    // A direct restaurant bookmark must not flash the history before the cashier role loads.
+    if(panel)panel.hidden=!shown.has(id)||(!currentUser&&id==='restaurant');
   }
   renderRestaurantWorkspaceTab();
   $('#workspace-title').textContent=config.title;
@@ -1614,6 +1615,7 @@ async function load(){
   if(revision!==workspaceLoadRevision)return false;
   currentUser=operator;
   updateExpenseRecovery();
+  updateBillRecovery();
   $('#gst-readiness').hidden=!['owner','manager'].includes(currentUser?.role)||!can('tax.review');
   $('#accountant-readiness').hidden=currentUser?.role!=='owner';
   $('#historical-invoice-originals').hidden=currentUser?.role!=='owner';
@@ -3332,10 +3334,11 @@ function renderMenuCategories(){
 }
 function refreshRestaurantGuestPicker(){
   const guest=$('#restaurant-guest'),old=guest.value;guest.replaceChildren();
-  const manual=label('option','Manual room / guest entry');manual.value='manual';guest.append(manual);
+  guest.add(new Option('Choose a checked-in guest',''));
   for(const b of bookings.filter(x=>x.status==='checked_in')){
-    const option=label('option',b.guest_name+' · '+(b.assigned_room||b.category));option.value=b.id;guest.append(option);
+    const option=label('option',b.guest_name+' · '+(b.assigned_room||b.category)+' · #'+b.id);option.value=b.id;guest.append(option);
   }
+  guest.add(new Option('Manual room / guest entry','manual'));
   if([...guest.options].some(x=>x.value===old))guest.value=old;
   updateManualRoomFields();
 }
@@ -3388,6 +3391,7 @@ function restaurantPriceDrift(){
 }
 function restaurantBillDraft(){
   const method=$('#restaurant-method').value;
+  if(!method)throw new Error('Choose how to handle this bill before reviewing.');
   if(!cart.length||cart.length>50)throw new Error('Add 1–50 menu lines before saving');
   const items=cart.map(x=>{
     const item=menu.find(y=>y.id===x.menu_item_id);
@@ -3570,7 +3574,14 @@ function restaurantBillStatus(bill){
 }
 // Shared cashier print action for both saved-bill history and post-save workspace.
 // Transport success is NOT physical paper acceptance; never retry automatically.
+const activeReceiptPrints=new Set();
 async function sendSavedReceiptToLan(billId,refreshState=async()=>{}){
+  if(activeReceiptPrints.has(billId))return false;
+  activeReceiptPrints.add(billId);
+  try{return await printReviewedReceipt(billId,refreshState);}
+  finally{activeReceiptPrints.delete(billId);}
+}
+async function printReviewedReceipt(billId,refreshState){
   try{
     const config=await api('/api/printer/status');
     if(!config.configured){
@@ -3925,7 +3936,7 @@ function updateManualRoomFields(){
 async function linkPendingCharge(bill){
   const active=bookings.filter(b=>b.status==='checked_in');
   if(!active.length){alert('No checked-in guest bookings available to link this charge.');return;}
-  const candidates=active.map(b=>'#'+b.id+' · '+b.guest_name+' · '+(b.assigned_room||b.category)).join('\\n');
+  const candidates=active.map(b=>'#'+b.id+' · '+b.guest_name+' · '+(b.assigned_room||b.category)+' · #'+b.id).join('\\n');
   const entered=prompt('Verify the charge belongs to the correct checked-in booking.\\n'+
     'Original: '+bill.manual_guest+' / '+bill.manual_room+'\\n\\n'+candidates+
     '\\n\\nEnter matching booking ID:');
@@ -3994,9 +4005,17 @@ $('#clear-restaurant-cart').onclick=async()=>{
   }))return;
   if(pendingRestaurantBill)return;
   cart=[];restaurantReviewOpen=false;restaurantReviewedRates=null;
+  resetBillRecipient();
   $('#restaurant-saved-actions').hidden=true;
   renderCart();$('#restaurant-message').textContent='Unsaved bill cleared.';
 };
+function resetBillRecipient(){
+  for(const id of ['restaurant-table','restaurant-method','restaurant-guest','manual-room-number','manual-room-guest'])
+    $('#'+id).value='';
+  $('#room-charge-choice').hidden=true;
+  $('#manual-room-fields').hidden=true;
+  $('#restaurant-payment-hint').textContent='Select the payment method or room for this new bill.';
+}
 $('#restaurant-method').onchange=()=>{
   $('#restaurant-payment-hint').textContent=$('#restaurant-method').value==='room'?
     'Room charge: unpaid until separately settled or included in the guest folio.':
@@ -4018,7 +4037,75 @@ function lockPendingRestaurantInputs(locked){
     $(selector).disabled=locked;
   }
 }
+// Persist only the pending request reference. Never cache a cart or a guest's name.
+const billIntentKey=()=>opaqueIntentKey('restaurant','restaurant.write');
+let checkedMissingBill=null;
+function updateBillRecovery(){
+  const box=$('#bill-recovery');
+  box.hidden=true;
+  if(!can('restaurant.write')||!isRestaurantCashier()||pendingRestaurantBill)return;
+  try{
+    const id=localStorage.getItem(billIntentKey());
+    if(!id)return;
+    box.hidden=false;
+    $('#check-bill-save').hidden=false;
+    $('#bill-recovery-note').textContent=id===checkedMissingBill?
+      'No receipt found. Verify saved bills, then re-enter the original bill to retry with the same reference.':
+      'An earlier save is unconfirmed. Check its receipt before making another bill.';
+  }catch{
+    box.hidden=false;
+    $('#check-bill-save').hidden=false;
+    $('#bill-recovery-note').textContent='Enable browser storage before saving bills.';
+  }
+}
+$('#check-bill-save').onclick=async event=>{
+  const button=event.currentTarget,note=$('#bill-recovery-note');
+  button.disabled=true;
+  try{
+    const key=billIntentKey();
+    await withOpaqueIntent(key,async()=>{
+      const id=localStorage.getItem(key);
+      if(!id){updateBillRecovery();return;}
+      const result=await api('/api/restaurant/bills/request/'+encodeURIComponent(id),{cache:'no-store'});
+      if(result.recorded===false){checkedMissingBill=id;updateBillRecovery();return;}
+      if(result.recorded!==true||!Number.isSafeInteger(result.id)||result.id<1)
+        throw new Error('Receipt unavailable');
+      checkedMissingBill=null;
+      const link=label('a','Open receipt #'+result.id);
+      link.href='/api/restaurant/bills/'+result.id+'/receipt';
+      link.target='_blank';link.rel='noopener';
+      note.replaceChildren('Bill #'+result.id+' was already saved. Do not enter it again. ',link);
+      acknowledgeOpaqueIntent(key,id);
+      button.hidden=true;
+      try{await load();}catch{ /* The matching receipt is authoritative. */ }
+      if(!localStorage.getItem(key))$('#bill-recovery').hidden=false;
+    },{readOnly:true});
+  }catch{note.textContent='Could not verify the previous bill. Reconnect and check again before saving.';}
+  finally{button.disabled=false;}
+};
 $('#save-restaurant-bill').onclick=async()=>{
+  if(restaurantBillSubmitting||!can('restaurant.write'))return;
+  const message=$('#restaurant-message');
+  try{
+    const key=billIntentKey();
+    await withOpaqueIntent(key,async()=>{
+      const prior=localStorage.getItem(key);
+      if(checkedMissingBill&&prior!==checkedMissingBill){
+        checkedMissingBill=null;
+        updateBillRecovery();
+        message.textContent='The earlier bill changed in another tab. Review saved bills before continuing.';
+        return;
+      }
+      if(prior&&prior!==pendingRestaurantBill?.request_id&&prior!==checkedMissingBill){
+        updateBillRecovery();
+        message.textContent='Check the previous bill before submitting another one.';
+        return;
+      }
+      await submitRestaurantBill(key,prior);
+    });
+  }catch(error){message.textContent='Check saved bills before retrying. '+error.message;}
+};
+async function submitRestaurantBill(key,prior){
   const button=$('#save-restaurant-bill'),message=$('#restaurant-message');
   if(restaurantBillSubmitting)return;
   if(!pendingRestaurantBill){
@@ -4033,10 +4120,14 @@ $('#save-restaurant-bill').onclick=async()=>{
     let body;
     try{body=restaurantBillDraft();}
     catch(error){message.textContent=error.message;return;}
-    if(!confirm('Confirm and permanently save this reviewed bill for '+money(cart.reduce((sum,x)=>
-      sum+(menu.find(y=>y.id===x.menu_item_id)?.price_paise||0)*x.quantity,0))+
-      '? Cash/UPI/card means payment has been manually confirmed. Saved bills cannot be edited or deleted.'))return;
-    body.request_id=crypto.randomUUID();
+    const total=cart.reduce((sum,x)=>sum+(menu.find(y=>y.id===x.menu_item_id)?.price_paise||0)*x.quantity,0);
+    const action=prior?'Retry the previous bill with its original reference':'Save this bill';
+    if(!confirm(action+' for '+money(total)+'?\n'+$('#restaurant-review-payment').textContent+
+      '\nConfirm the guest or funds received. Saved bills cannot be edited.'))return;
+    body.request_id=prior||retainOpaqueIntent(key);
+    checkedMissingBill=null;
+    $('#bill-recovery').hidden=true;
+    $('#check-bill-save').hidden=false;
     pendingRestaurantBill=body;
     lockPendingRestaurantInputs(true);
     renderCart();
@@ -4058,6 +4149,7 @@ $('#save-restaurant-bill').onclick=async()=>{
       if(recovery.state==='recorded'){
         saved={id:recovery.id};
       }else if(recovery.state==='rejected'){
+        acknowledgeOpaqueIntent(key,pendingRestaurantBill.request_id);
         pendingRestaurantBill=null;
         lockPendingRestaurantInputs(false);
         restaurantReviewOpen=false;restaurantReviewedRates=null;
@@ -4070,6 +4162,7 @@ $('#save-restaurant-bill').onclick=async()=>{
       }
     }
     confirmedBillId=saved.id;
+    acknowledgeOpaqueIntent(key,pendingRestaurantBill.request_id);
     // A lost POST response may be reconciled with an ID-only lookup. The
     // original reviewed item snapshots, not possibly newer menu prices,
     // remain authoritative for the saved-state confirmation amount.
@@ -4080,7 +4173,7 @@ $('#save-restaurant-bill').onclick=async()=>{
     lockPendingRestaurantInputs(false);
     restaurantReviewOpen=false;restaurantReviewedRates=null;
     cart=[];
-    $('#restaurant-table').value='';
+    resetBillRecipient();
     renderCart();
     $('#restaurant-saved-summary').textContent='Saved bill #'+saved.id+' · '+money(savedTotal)+
       ' · '+(lastSavedRestaurantBill.method==='room'?'Unpaid room charge':'Payment recorded by staff');
@@ -4104,10 +4197,10 @@ $('#save-restaurant-bill').onclick=async()=>{
     }
   }catch(error){
     message.textContent=confirmedBillId?'Bill #'+confirmedBillId+' was saved. Refresh the workspace or open saved bills.':
-      'Bill was not saved: '+error.message;
+      pendingRestaurantBill?'Bill outcome unconfirmed. Check saved bills before retrying.':'Bill was not saved: '+error.message;
     message.focus({preventScroll:true});}
   finally{restaurantBillSubmitting=false;renderRestaurantReview();}
-};
+}
 async function refreshLastSavedPrintState(){
   if(!lastSavedRestaurantBill)return;
   const status=$('#restaurant-saved-print-status');
@@ -5180,4 +5273,6 @@ setInterval(()=>{if(!document.hidden)void probeServerConnection();},45000);
 setInterval(()=>{if(!document.hidden)refreshOwnerUpdateNotice();},6*60*60*1000);
 applyWorkspaceView();
 void probeServerConnection();
-load().catch(e=>{$('#booking-list').textContent='Unable to load: '+e.message;});
+load().catch(e=>{
+  $('#refresh-message').textContent='Unable to load hotel records. Check the connection and select Refresh. '+e.message;
+});

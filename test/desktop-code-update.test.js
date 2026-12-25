@@ -8,7 +8,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {planCodeChanges,gitBlobSha,inspectDesktopCodeUpdate,
-  installDesktopCodeUpdate} from '../src/desktop-code-update.js';
+  installDesktopCodeUpdate,checkCandidateStartup} from '../src/desktop-code-update.js';
 import {readInstalledDesktopBuild} from '../src/installer-update-feed.js';
 import {openDatabase} from '../src/database.js';
 import {savePasswordRecord,loadPasswordRecord} from '../src/auth.js';
@@ -99,7 +99,7 @@ test('pinned update modifies only changed source, preserves other files and pers
     fs.writeFileSync(owner,'original owner hash');
     const result=await installDesktopCodeUpdate(newSha,{root:f.root,workRoot:f.work,
       env,platform:'win32',feed,trees:tree,freshness,backupHealth:backup,
-      fetchFile:async (sha,p)=>Buffer.from(content[p])});
+      verifyStartup:()=>{},fetchFile:async (sha,p)=>Buffer.from(content[p])});
     assert.equal(result.changed,3);
     assert.equal(fs.readFileSync(path.join(f.root,'src/server.js'),'utf8'),'new-server');
     assert.equal(fs.readFileSync(path.join(f.root,'public/index.html'),'utf8'),'new-ui');
@@ -178,7 +178,7 @@ test('verified same-PC encrypted checkpoints allow ordinary source patches but b
    const wrong=await inspectDesktopCodeUpdate({...settings,
      env:{...localEnv,FORTLEDGER_BACKUP_DIR:'C:\\Fake\\FortLedger\\data\\backups'}});
    assert.equal(wrong.ready,false);
-   const applied=await installDesktopCodeUpdate(newSha,{...settings,workRoot:f.work,
+   const applied=await installDesktopCodeUpdate(newSha,{...settings,workRoot:f.work,verifyStartup:()=>{},
      fetchFile:async (_sha,name)=>Buffer.from(content[name])});
    assert.equal(applied.updated,true);
  }finally{f.cleanup();}
@@ -302,4 +302,48 @@ test('native launcher never treats an unknown updater exit code as verified roll
  assert.match(check,/Code update stopped|code update stopped/);
  assert.ok(check.indexOf('if(result!=0&&result!=1)')<check.indexOf('try{ Launch(); }'));
  assert.match(launcher,/helper.ExitCode==1\?"Code update refused":"Code rollback unconfirmed"/);
+});
+
+test('installed candidate must open an isolated seven-room workspace before release',()=>{
+  const f=makeFixture();
+  try{
+    checkCandidateStartup(fileURLToPath(new URL('..',import.meta.url)),f.work);
+    fs.writeFileSync(path.join(f.root,'public/app.js'),'const broken = ;');
+    assert.throws(()=>checkCandidateStartup(f.root,f.work),/browser script/);
+    fs.writeFileSync(path.join(f.root,'public/app.js'),'export const ready=true;');
+    fs.writeFileSync(path.join(f.root,'src/desktop-startup-check.js'),'process.exit(0);');
+    assert.throws(()=>checkCandidateStartup(f.root,f.work),/isolated startup/);
+  }finally{f.cleanup();}
+});
+
+test('failed candidate launch restores original build and removes new files before tray restart',async()=>{
+  const f=makeFixture();
+  try{
+    const stamp=path.join(f.root,'installer-build.json'),marker=path.join(f.work,'source-update-pending.json');
+    const original=fs.readFileSync(stamp);
+    const db=path.join(f.root,'fortledger.sqlite');
+    fs.writeFileSync(db,'synthetic untouched hotel data');
+    let inspected=false;
+    await assert.rejects(installDesktopCodeUpdate(newSha,{root:f.root,workRoot:f.work,
+      env,platform:'win32',feed,trees:tree,freshness,backupHealth:backup,
+      fetchFile:async (_sha,p)=>Buffer.from(content[p]),
+      verifyStartup:async(root,stage)=>{
+        assert.equal(readInstalledDesktopBuild(stamp).sha,newSha);
+        assert.equal(fs.existsSync(marker),true);
+        assert.equal(fs.readFileSync(path.join(stage,'rollback/src/server.js'),'utf8'),'old-server');
+        assert.equal(fs.readFileSync(path.join(root,'src/server.js'),'utf8'),'new-server');
+        inspected=true;
+        throw new Error('synthetic startup failure');
+      }}),/synthetic startup failure/);
+    assert.equal(inspected,true);
+    assert.deepEqual(fs.readFileSync(stamp),original);
+    assert.equal(fs.readFileSync(path.join(f.root,'src/server.js'),'utf8'),'old-server');
+    assert.equal(fs.readFileSync(path.join(f.root,'public/index.html'),'utf8'),'old-ui');
+    assert.equal(fs.existsSync(path.join(f.root,'src/new-feature.js')),false);
+    assert.equal(fs.existsSync(marker),false);
+    assert.equal(fs.readFileSync(db,'utf8'),'synthetic untouched hotel data');
+    const journal=fs.readFileSync(path.join(f.work,'code-update-journal.jsonl'),'utf8');
+    assert.match(journal,/rolled_back/);
+    assert.doesNotMatch(journal,/source_applied/);
+  }finally{f.cleanup();}
 });

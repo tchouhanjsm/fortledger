@@ -121,3 +121,11 @@ Check **Total due** against the room and food lines. Use **+ Room payment** for 
 | Closing | Compare payment totals again during the write | Count cash and acknowledge differences |
 
 Keep automatic restart recovery separate from these changes. Test a failed startup on a disposable Windows host before enabling unattended updates. Preserve the previous program files, the ledger and original credentials. Continue to use the release checks in [device acceptance](PHASE8_RELEASE_GATES.md).
+
+### Cashier checks · 25 December 2026
+
+- Read the room and booking number next to the checked-in guest. Two guests may have the same name. Select manual entry only when you intend to leave a charge for later matching.
+- Review the total, method and recipient together. After a successful save or clearing the draft, select the next payment method and guest again. The last room and table are cleared.
+- If a save loses its confirmation, check **Saved bills** before doing anything else. After reopening the same hotel address with the same cashier and browser profile, use **Check previous bill**. A matching receipt opens without a new sale. If there is no match, verify the ledger and the actual transaction, then re-enter the original bill and retry using its retained reference. Never repeat a sale on another device to test whether it went through.
+- Only a random pending reference is retained in the browser. Unsaved cart contents are not restored. Clearing browser storage removes the reference. The cashier needs a current browser with storage and Web Locks on localhost or staff HTTPS.
+- Repeated clicks during one print request in the same page share a single send. A successful network send cannot confirm paper output. Inspect the printer and saved print status before approving any reprint.

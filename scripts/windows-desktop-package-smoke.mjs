@@ -113,6 +113,10 @@ function checkIntegrity(){
   assert.equal(checked.status,0,'Packaged SQLite integrity check failed');
 }
 try{
+  const check=spawnSync(node,['src/desktop-startup-check.js'],{cwd:stage,env,encoding:'utf8',timeout:20000});
+  assert.equal(check.status,0,'Bundled update startup check failed: '+check.stderr);
+  assert.match(check.stdout,/FORTLEDGER_STARTUP_CHECK_OK/);
+  assert.equal(fs.existsSync(data),false,'Startup check must leave the live data folder untouched');
   let result=await run('src/desktop-first-run.js',password+'\n');
   assert.equal(result.code,0,'First install failed: '+result.stderr);
   assert.equal(fs.existsSync(dbFile),true);

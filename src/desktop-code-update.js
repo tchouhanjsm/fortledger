@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {spawnSync} from 'node:child_process';
 import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
@@ -202,6 +203,21 @@ function ensureLocalFile(root,name,sha){
     throw new Error('Installed application files differ from the recorded build; update stopped');
   return file;
 }
+// Use the bundled runtime and an isolated environment. Neither a clean early
+// process exit nor a successful file copy establishes that the app can boot.
+export function checkCandidateStartup(root,stage){
+  const scratch=fs.mkdtempSync(path.join(stage,'startup-'));
+  const env={FORTLEDGER_DATA_DIR:scratch,TEMP:scratch,TMP:scratch,TMPDIR:scratch};
+  for(const name of ['SystemRoot','WINDIR','SystemDrive'])
+    if(process.env[name])env[name]=process.env[name];
+  const run=args=>spawnSync(process.execPath,args,{env,cwd:root,windowsHide:true,
+    timeout:20000,maxBuffer:65536,encoding:'utf8',stdio:['ignore','pipe','pipe']});
+  const script=run(['--check','public/app.js']);
+  if(script.error||script.status!==0)throw new Error('Updated browser script failed validation');
+  const probe=run(['src/desktop-startup-check.js']);
+  if(probe.error||probe.status!==0||!probe.stdout.split(/\r?\n/).includes('FORTLEDGER_STARTUP_CHECK_OK'))
+    throw new Error('Updated application failed the isolated startup check');
+}
 /** Called ONLY from the tray parent after a clean server drain and exit 0.
  * Copy/download/stage before replacing anything. On any write failure, restore
  * original app source; never open, rewrite, downgrade or delete SQLite.
@@ -210,7 +226,7 @@ export async function installDesktopCodeUpdate(target_sha,{
   root=ROOT,env=process.env,platform=process.platform,
   installed=readInstalledDesktopBuild(path.join(root,'installer-build.json')),
   feed=checkApprovedSourceUpdate,trees=readGitTree,
-  fetchFile=null,freshness=backupFreshness,backupHealth=verifyLocalBackupHealth,
+  fetchFile=null,verifyStartup=checkCandidateStartup,freshness=backupFreshness,backupHealth=verifyLocalBackupHealth,
   workRoot=path.join(env.LOCALAPPDATA||'', 'FortLedger','code-updates')
 }={}){
   if(!SHA.test(target_sha)||platform!=='win32'||!installed||
@@ -283,6 +299,8 @@ export async function installDesktopCodeUpdate(target_sha,{
     for(const change of plan.changes)ensureLocalFile(root,change.path,change.new_sha);
     if(!fs.readFileSync(path.join(root,'installer-build.json')).equals(Buffer.from(JSON.stringify(stamp)+'\n')))
       throw new Error('Installed source build identity could not be verified');
+    await verifyStartup(root,stage);
+    journal(workRoot,'startup_verified',target_sha);
     journal(workRoot,'source_applied',target_sha);
     fs.unlinkSync(marker);
     return {updated:true,changed:completed.length,target_sha};

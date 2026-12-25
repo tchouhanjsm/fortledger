@@ -10,6 +10,7 @@ import {runAuthenticatedBrowserSmoke} from './auth-smoke.mjs';
 import {runOwnerReleaseReadinessSmoke} from './release-readiness-smoke.mjs';
 import {runBookingCardPageSmoke} from './booking-card-page-smoke.mjs';
 import {runArrivalReadinessSmoke} from './arrival-readiness-smoke.mjs';
+import {runCashierRecovery} from './cashier-recovery.mjs';
 import {runV5WorkflowSmoke} from './v5-workflow-smoke.mjs';
 import {runBundledMenuSmoke} from './bundled-menu-smoke.mjs';
 import {runShizukaV6PosSmoke} from './shizuka-v6-pos-smoke.mjs';
@@ -503,6 +504,7 @@ try{
   await runBookingCardPageSmoke(browser);
   await runArrivalReadinessSmoke(browser);
   await runV5WorkflowSmoke(browser);
+  await runCashierRecovery(browser);
   await runBundledMenuSmoke(browser);
   await runShizukaV6PosSmoke(browser);
   await runRestaurantCorrectionCasesSmoke(browser);
