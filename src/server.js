@@ -51,7 +51,7 @@ import {adjustedAccommodation,recordAccommodationAdjustment} from './accommodati
 import { NET_PAYMENTS_SQL, paymentHistory,recordRefund } from './payment-ledger.js';
 import {createStaff,listStaff,updateStaff,updateOwnProfile} from './staff.js';
 import {ROLE_PERMISSIONS} from './access.js';
-import {transitionBooking,assertBookingEditAllowed,bookingEditToken} from './booking-transitions.js';
+import {transitionBooking,assertBookingEditAllowed,bookingEditMode,bookingEditToken} from './booking-transitions.js';
 import {dailyCollections,dailyCashbook} from './daily-collections.js';
 import {hotelBusinessDate} from './hotel-clock.js';
 import {restaurantReconciliation} from './restaurant-reconciliation.js';
@@ -778,6 +778,7 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
       const assigned=allocated.get(b.id)||[];
       const accommodation=adjustedAccommodation(db,b,bookingTotals(b));
       return {...b,room_ids:assigned.map(x=>x.room_id),edit_review_token:bookingEditToken(b,assigned.map(x=>x.room_id)),
+        edit_mode:bookingEditMode(db,b,assigned.map(x=>x.room_id)),
         assigned_room:assigned.length?assigned.map(x=>x.name).join(', '):null,
         ...accommodation,combined_due_paise:accommodation.due_paise+b.restaurant_due_paise};
     }).filter(b=>!q||[b.guest_name,b.company_name,b.category,b.assigned_room||''].some(x=>x.toLowerCase().includes(q))));
@@ -831,13 +832,34 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
       const result=db.transaction(()=>{
         const previous=db.prepare(`SELECT b.*, ${NET_PAYMENTS_SQL} AS paid_paise FROM bookings b WHERE b.id=?`).get(id);
         if(!previous)return null;
-        assertBookingEditAllowed(db,id,previous);
+        const allocationOnly=req.body.mode==='allocate';
+        if(!allocationOnly)assertBookingEditAllowed(db,id,previous);
         const previousRooms=db.prepare('SELECT room_id FROM booking_room_allocations WHERE booking_id=? ORDER BY room_id')
           .pluck().all(id);
-        if(((authRecord||req.body.expected_edit_token!==undefined)&&req.body.expected_edit_token!==bookingEditToken(previous,previousRooms))||
-          (req.body.expected_actor_id!==undefined&&req.body.expected_actor_id!==req.actor.id)){
+        if(((allocationOnly||authRecord||req.body.expected_edit_token!==undefined)&&req.body.expected_edit_token!==bookingEditToken(previous,previousRooms))||
+          ((allocationOnly||req.body.expected_actor_id!==undefined)&&req.body.expected_actor_id!==req.actor.id)){
           const error=new Error('Booking or payment details changed since this editor opened, or review is missing. No changes saved. Keep your draft if needed, then close, refresh and reopen the booking to review current details.');
           error.code='STALE_BOOKING_EDIT';throw error;
+        }
+        if(allocationOnly){
+          if(bookingEditMode(db,previous,previousRooms)!=='allocate')
+            throw new Error('Physical assignment is no longer available for this issued proforma; review the booking again.');
+          if(Object.keys(req.body).some(key=>!['mode','room_ids','expected_edit_token','expected_actor_id'].includes(key)))
+            throw new Error('Only physical room assignment may change after a proforma is issued.');
+          const room_ids=req.body.room_ids;
+          if(!Array.isArray(room_ids)||room_ids.length<=previousRooms.length||
+            room_ids.length>previous.rooms_count||new Set(room_ids).size!==room_ids.length||
+            room_ids.some(roomId=>!Number.isSafeInteger(roomId)||roomId<1)||
+            previousRooms.some(roomId=>!room_ids.includes(roomId)))
+            throw new Error('Add compatible physical rooms without releasing already assigned rooms.');
+          assertAvailability(db,{...previous,room_ids},id);
+          const allocate=db.prepare('INSERT INTO booking_room_allocations(booking_id,room_id) VALUES(?,?)');
+          for(const roomId of room_ids)if(!previousRooms.includes(roomId))allocate.run(id,roomId);
+          db.prepare('UPDATE bookings SET room_id=? WHERE id=?')
+            .run(previous.rooms_count===1?room_ids[0]:null,id);
+          recordAudit(db,req.actor,'booking.updated','booking',id,
+            {previous:{room_ids:previousRooms},next:{room_ids},allocation_only:true,issued_proforma_unchanged:true});
+          return {ok:true,id};
         }
         const b=normalizeBooking(req.body);
         // Older internal callers must not accidentally erase stored links or notes.

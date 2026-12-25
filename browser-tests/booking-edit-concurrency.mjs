@@ -84,6 +84,50 @@ export async function runBookingEditConcurrency(browser){
     assert.equal(db.prepare('SELECT status FROM room_housekeeping WHERE room_id=4').get().status,'dirty');
     assert.equal(db.prepare('SELECT status FROM room_housekeeping WHERE room_id=5').get().status,'ready');
     assert.equal(db.prepare('SELECT COUNT(*) n FROM payments WHERE booking_id=?').get(id).n,1);
+    // Real staff entry point: issued category proforma, later physical allocation.
+    const groupResponse=await a.request.post(base+'/api/bookings',{data:{guest_name:'Synthetic issued category group',
+      checkin:'2027-03-10',checkout:'2027-03-11',rooms_count:2,room_ids:[],category:'Unassigned',
+      meal_plan:'CP',nightly_rate:4500,amount_paid:1000,advance_method:'upi',request_id:randomUUID()}});
+    assert.equal(groupResponse.status(),201);const groupId=(await groupResponse.json()).id;
+    assert.equal((await a.request.post(base+'/api/bookings/'+groupId+'/proforma',{data:{}})).status(),201);
+    const original=db.prepare('SELECT snapshot FROM invoices WHERE booking_id=?').get(groupId).snapshot;
+    const refresh=async page=>{
+      await page.click('#refresh-workspace');
+      await page.waitForFunction(()=>document.querySelector('#refresh-message').textContent.includes('refreshed'));
+    };
+    const groupRow=page=>page.locator('#booking-list .booking-row').filter({hasText:'Synthetic issued category group'});
+    const assign=async page=>{
+      await groupRow(page).getByRole('button',{name:'Assign rooms',exact:true}).click();
+      await page.locator('#booking-dialog').waitFor();
+      assert.equal(await page.locator('#booking-form [name=nightly_rate]').isDisabled(),true);
+      assert.equal(await page.locator('#booking-form [name=guest_name]').isDisabled(),true);
+      assert.match(await page.locator('#form-total').textContent(),/Issued proforma.*remain unchanged/);
+    };
+    await refresh(manager);await refresh(desk);
+    await assign(manager);await assign(desk);
+    await manager.locator('#room-assignment-list input[value="1"]').check();
+    await manager.click('#booking-submit');await manager.locator('#booking-dialog').waitFor({state:'hidden'});
+    await desk.locator('#room-assignment-list input[value="2"]').check();
+    await desk.click('#booking-submit');
+    await desk.waitForFunction(()=>document.querySelector('#form-error').textContent.includes('No changes saved'));
+    assert.equal(await desk.locator('#room-assignment-list input[value="2"]').isChecked(),true);
+    desk.once('dialog',dialog=>dialog.accept());
+    await desk.click('#cancel-dialog');await desk.locator('#booking-dialog').waitFor({state:'hidden'});
+    await refresh(desk);await assign(desk);
+    assert.equal(await desk.locator('#room-assignment-list input[value="1"]').isChecked(),true);
+    assert.equal(await desk.locator('#room-assignment-list input[value="1"]').isDisabled(),true);
+    await desk.locator('#room-assignment-list input[value="2"]').check();
+    await desk.click('#booking-submit');await desk.locator('#booking-dialog').waitFor({state:'hidden'});
+    await groupRow(desk).getByRole('button',{name:'Edit',exact:true}).waitFor();
+    assert.equal(await groupRow(desk).getByRole('button',{name:'Edit',exact:true}).isDisabled(),true);
+    assert.equal((await b.request.patch(base+'/api/bookings/'+groupId+'/status',{data:{status:'checked_in'}})).status(),200);
+    assert.equal(db.prepare('SELECT snapshot FROM invoices WHERE booking_id=?').get(groupId).snapshot,original);
+    assert.equal(db.prepare('SELECT SUM(amount_paise) n FROM payments WHERE booking_id=?').get(groupId).n,100000);
+    assert.deepEqual(db.prepare('SELECT room_id FROM booking_room_allocations WHERE booking_id=? ORDER BY room_id').pluck().all(groupId),[1,2]);
+    await refresh(desk);await open(desk);
+    assert.equal(await desk.locator('#booking-form [name=nightly_rate]').isEnabled(),true,'Normal editor restores unlocked controls');
+    await desk.click('#cancel-dialog');
+    console.log('PASS: issued category proforma allows only physical allocation; two staff preserve original invoice and payment');
     console.log('PASS: manager/front-desk stale booking edit preserves draft, original advance and confirmed physical room move');
   }finally{
     await Promise.all(contexts.map(context=>context.close()));
