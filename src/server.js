@@ -51,12 +51,12 @@ import {adjustedAccommodation,recordAccommodationAdjustment} from './accommodati
 import { NET_PAYMENTS_SQL, paymentHistory,recordRefund } from './payment-ledger.js';
 import {createStaff,listStaff,updateStaff,updateOwnProfile} from './staff.js';
 import {ROLE_PERMISSIONS} from './access.js';
-import {transitionBooking,assertBookingEditAllowed} from './booking-transitions.js';
+import {transitionBooking,assertBookingEditAllowed,bookingEditToken} from './booking-transitions.js';
 import {dailyCollections,dailyCashbook} from './daily-collections.js';
 import {hotelBusinessDate} from './hotel-clock.js';
 import {restaurantReconciliation} from './restaurant-reconciliation.js';
 import {recordExpense,listExpenses,vendorNames,vendorHistory,findExpenseRequest} from './expenses.js';
-import {listHousekeeping,markRoomState} from './housekeeping.js';
+import {listHousekeeping,markRoomState,assertRoomsReady,dirtyRoomsAfterMove} from './housekeeping.js';
 import {createDailyClose,getDailyClose,reviewDailyClose,unreviewedDailyCloses} from './daily-close.js';
 import {roomPerformance} from './room-performance.js';
 import {createMaintenanceIssue,resolveMaintenanceIssue,listMaintenance,blockedRoomIds} from './maintenance.js';
@@ -777,7 +777,7 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
     res.json(items.map(b=>{
       const assigned=allocated.get(b.id)||[];
       const accommodation=adjustedAccommodation(db,b,bookingTotals(b));
-      return {...b,room_ids:assigned.map(x=>x.room_id),
+      return {...b,room_ids:assigned.map(x=>x.room_id),edit_review_token:bookingEditToken(b,assigned.map(x=>x.room_id)),
         assigned_room:assigned.length?assigned.map(x=>x.name).join(', '):null,
         ...accommodation,combined_due_paise:accommodation.due_paise+b.restaurant_due_paise};
     }).filter(b=>!q||[b.guest_name,b.company_name,b.category,b.assigned_room||''].some(x=>x.toLowerCase().includes(q))));
@@ -828,32 +828,62 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
     try {
       const id=Number(req.params.id);
       if (!Number.isSafeInteger(id)||id<1) throw new Error('Invalid booking ID');
-      const previous=db.prepare('SELECT * FROM bookings WHERE id=?').get(id);
-      if (!previous) return res.status(404).json({error:'Booking not found'});
-      assertBookingEditAllowed(db,id,previous);
-      const b=normalizeBooking(req.body);
-      // Older clients must not accidentally erase stored links or notes.
-      if(req.body.guest_id===undefined)b.guest_id=previous.guest_id;
-      if(req.body.pickup_notes===undefined)b.pickup_notes=previous.pickup_notes;
-      if(req.body.stay_notes===undefined)b.stay_notes=previous.stay_notes;
-      validateGuestLink(db,b.guest_id);
-      const {room_ids,...sqlBooking}=b;
-      db.transaction(()=>{
+      const result=db.transaction(()=>{
+        const previous=db.prepare(`SELECT b.*, ${NET_PAYMENTS_SQL} AS paid_paise FROM bookings b WHERE b.id=?`).get(id);
+        if(!previous)return null;
+        assertBookingEditAllowed(db,id,previous);
+        const previousRooms=db.prepare('SELECT room_id FROM booking_room_allocations WHERE booking_id=? ORDER BY room_id')
+          .pluck().all(id);
+        if(((authRecord||req.body.expected_edit_token!==undefined)&&req.body.expected_edit_token!==bookingEditToken(previous,previousRooms))||
+          (req.body.expected_actor_id!==undefined&&req.body.expected_actor_id!==req.actor.id)){
+          const error=new Error('Booking or payment details changed since this editor opened, or review is missing. No changes saved. Keep your draft if needed, then close, refresh and reopen the booking to review current details.');
+          error.code='STALE_BOOKING_EDIT';throw error;
+        }
+        const b=normalizeBooking(req.body);
+        // Older internal callers must not accidentally erase stored links or notes.
+        if(req.body.guest_id===undefined)b.guest_id=previous.guest_id;
+        if(req.body.pickup_notes===undefined)b.pickup_notes=previous.pickup_notes;
+        if(req.body.stay_notes===undefined)b.stay_notes=previous.stay_notes;
+        validateGuestLink(db,b.guest_id);
+        const {room_ids,...sqlBooking}=b;
+        const added=room_ids.filter(roomId=>!previousRooms.includes(roomId));
+        const released=previousRooms.filter(roomId=>!room_ids.includes(roomId));
+        if(previous.status==='checked_in'){
+          if(room_ids.length!==b.rooms_count)
+            throw new Error('Checked-in bookings must keep all booked rooms physically assigned.');
+          if((added.length||released.length)&&req.body.acknowledge_room_change!==true)
+            throw new Error('Confirm the physical room change before saving. Released rooms will be marked dirty.');
+          if(added.length){
+            const today=businessDate?businessDate():hotelBusinessDate();
+            if(today<b.checkin||today>=b.checkout)
+              throw new Error('Review in-house stay dates to include today before changing physical rooms.');
+          }
+        }
         assertAvailability(db,b,id);
         db.prepare('DELETE FROM booking_room_allocations WHERE booking_id=?').run(id);
         const allocate=db.prepare('INSERT INTO booking_room_allocations(booking_id,room_id) VALUES(?,?)');
-        for(const roomId of b.room_ids)allocate.run(id,roomId);
+        for(const roomId of room_ids)allocate.run(id,roomId);
         db.prepare(`UPDATE bookings SET guest_name=@guest_name,company_name=@company_name,checkin=@checkin,
           checkout=@checkout,rooms_count=@rooms_count,room_id=@room_id,category=@category,
           meal_plan=@meal_plan,nightly_rate_paise=@nightly_rate_paise,guest_id=@guest_id,
           pickup_notes=@pickup_notes,stay_notes=@stay_notes WHERE id=@id`).run({...sqlBooking,id});
+        if(previous.status==='checked_in'){
+          // Retained in-house rooms need not be freshly cleaned for a rate or
+          // date edit. Every newly occupied room must pass the normal readiness
+          // and physical occupancy checks; reject the whole edit on failure.
+          if(added.length)assertRoomsReady(db,id,added);
+          if(released.length)dirtyRoomsAfterMove(db,id,req.actor,released);
+        }
         recordAudit(db,req.actor,'booking.updated','booking',id,
           {previous:{checkin:previous.checkin,checkout:previous.checkout,rooms_count:previous.rooms_count,
-            nightly_rate_paise:previous.nightly_rate_paise},
+            nightly_rate_paise:previous.nightly_rate_paise,room_ids:previousRooms},
            next:{checkin:b.checkin,checkout:b.checkout,rooms_count:b.rooms_count,
-            nightly_rate_paise:b.nightly_rate_paise}});
-      })();
-      res.json({ok:true,id});
+            nightly_rate_paise:b.nightly_rate_paise,room_ids},
+           ...(previous.status==='checked_in'&&(added.length||released.length)?{acknowledged_physical_room_change:true}:{})});
+        return {ok:true,id};
+      }).immediate();
+      if(!result)return res.status(404).json({error:'Booking not found'});
+      res.json(result);
     }catch(e){next(e);}
   });
   app.get('/api/bookings/:id/payments/request/:requestId',(req,res,next)=>{
@@ -918,7 +948,7 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
     }catch(error){next(error);}
   });
   app.use((err,req,res,_next)=>{
-    if(err.code==='FOLIO_REVIEW_STALE')return res.status(409).json({error:err.message,code:err.code});
+    if(['FOLIO_REVIEW_STALE','STALE_BOOKING_EDIT'].includes(err.code))return res.status(409).json({error:err.message,code:err.code});
     const isConflict=/availability|capacity|already assigned|Not enough|^Room out of service|^Assigned room is out of service|Existing room assignment conflicts|reservations exceed|Menu price or GST rate changed since review|Menu availability changed since review|Menu changed after the built-in preview|Restaurant table visibility changed since review|Restaurant table setup changed since preview|Dining table is no longer available|Menu item not found or unavailable/i.test(err.message);
     const isDuplicate=/UNIQUE constraint/.test(err.message);
     res.status(isConflict||isDuplicate?409:400).json({error:isDuplicate?'Room name already exists':err.message});

@@ -3031,7 +3031,7 @@ $('#invoice-form').onsubmit=async event=>{
 
 /* Booking editor safety: an accidental dismissal must not silently discard work.
    The snapshot covers native fields AND physical room assignment checkboxes. */
-let bookingFormBaseline='',bookingSavePending=false;
+let bookingFormBaseline='',bookingSavePending=false,editingBookingReview=null;
 function bookingFormSnapshot(){
   const form=$('#booking-form');
   const fields=[...form.elements].filter(element=>element.name&&!element.disabled)
@@ -3054,7 +3054,7 @@ $('#booking-dialog').addEventListener('cancel',event=>{
      !confirm('Discard unsaved booking changes? No reservation will be saved.'))event.preventDefault();
 });
 function openNew(){
-  editingId=null;
+  editingId=null;editingBookingReview=null;
   const f=$('#booking-form');f.reset();
   delete f.dataset.pendingRequestId;
   refreshGuestPicker('');
@@ -3065,7 +3065,7 @@ function openNew(){
   setMessage('');updateRoomOptions();updatePreview();captureBookingBaseline();$('#booking-dialog').showModal();
 }
 function openEdit(b){
-  editingId=b.id;
+  editingId=b.id;editingBookingReview={token:b.edit_review_token,paid_paise:b.paid_paise,actorId:currentUser?.id,status:b.status,roomIds:b.room_ids||[]};
   const form=$('#booking-form');form.reset();
   delete form.dataset.pendingRequestId;
   refreshGuestPicker(b.guest_id||'');
@@ -3085,7 +3085,7 @@ function updatePreview(){
   const a=Date.parse(data.checkin+'T00:00:00Z'),b=Date.parse(data.checkout+'T00:00:00Z');
   const nights=Number.isFinite(a)&&Number.isFinite(b)?(b-a)/86400000:0;
   const gross=nights*Number(data.rooms_count)*Number(data.nightly_rate);
-  const advance=editingId?bookings.find(b=>b.id===editingId)?.paid_paise/100||0:Number(data.amount_paid||0);
+  const advance=editingId?(editingBookingReview?.paid_paise||0)/100:Number(data.amount_paid||0);
   $('#form-total').textContent=nights>0&&Number.isFinite(gross)&&gross>=0?
     nights+' night(s) · Total '+new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(gross)+' · Due '+new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(Math.max(0,gross-advance)):
     'Enter valid dates, room count and GST-inclusive rate.';
@@ -5181,6 +5181,17 @@ $('#booking-form').onsubmit=async e=>{
   if(!editingId&&Number(data.amount_paid)>0&&!['cash','upi','card','bank'].includes(data.advance_method)){
     setMessage('Choose the advance payment method before saving.');return;
   }
+  if(editingId!==null&&editingBookingReview?.status==='checked_in'){
+    if(data.room_ids.length!==Number(data.rooms_count)){
+      setMessage('Checked-in bookings must keep all booked rooms physically assigned.');return;
+    }
+    const oldRooms=editingBookingReview.roomIds;
+    const changed=oldRooms.length!==data.room_ids.length||data.room_ids.some(id=>!oldRooms.includes(id));
+    if(changed){
+      if(!confirm('Confirm this physical room change for the checked-in guest. Any released room will be marked dirty for cleaning.'))return;
+      data.acknowledge_room_change=true;
+    }
+  }
   const submit=$('#booking-submit');
   bookingSavePending=true;submit.disabled=true;
   const editing=editingId!==null;
@@ -5188,6 +5199,9 @@ $('#booking-form').onsubmit=async e=>{
     const request_id=form.dataset.pendingRequestId||crypto.randomUUID();
     form.dataset.pendingRequestId=request_id;
     data.request_id=request_id;
+  }else{
+    data.expected_edit_token=editingBookingReview?.token;
+    data.expected_actor_id=editingBookingReview?.actorId;
   }
   let savedBookingId=null;
   try{

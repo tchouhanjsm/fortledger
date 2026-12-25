@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {hotelBusinessDate} from './hotel-clock.js';
 import {NET_PAYMENTS_SQL} from './payment-ledger.js';
 import {getGuestFolio} from './folio.js';
@@ -77,4 +78,15 @@ export function assertBookingEditAllowed(db,id,current){
     throw new Error('Completed or cancelled bookings cannot be edited');
   if(db.prepare("SELECT 1 FROM invoices WHERE booking_id=? AND kind='proforma' LIMIT 1").get(id))
     throw new Error('Proforma already issued; booking terms are locked until an audited amendment workflow is available');
+}
+
+// Fingerprint the actual editable reservation and balance the operator saw.
+// No timestamp/version migration; a lost response or concurrent edit can only
+// be reviewed against the current record, never overwrite it silently.
+export function bookingEditToken(booking,roomIds){
+  const fields=['id','status','guest_id','guest_name','company_name','checkin','checkout',
+    'rooms_count','category','meal_plan','nightly_rate_paise','pickup_notes','stay_notes','paid_paise'];
+  return createHash('sha256').update(JSON.stringify([
+    ...fields.map(key=>booking[key]??null),[...roomIds].sort((a,b)=>a-b)
+  ])).digest('hex');
 }
