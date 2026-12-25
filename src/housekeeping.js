@@ -33,24 +33,35 @@ export function markRoomState(db,roomId,newState,actor,note=''){
     return {room_id:roomId,status:newState,unchanged:false};
   })();
 }
-export function assertRoomsReady(db,bookingId){
+export function assertRoomsReady(db,bookingId,onlyRoomIds=null){
   const assigned=db.prepare(`SELECT a.room_id,r.name,h.status
     FROM booking_room_allocations a JOIN rooms r ON r.id=a.room_id
     JOIN room_housekeeping h ON h.room_id=a.room_id WHERE a.booking_id=?`).all(bookingId);
-  const unready=assigned.filter(r=>r.status!=='ready');
+  const selected=onlyRoomIds===null?assigned:assigned.filter(r=>onlyRoomIds.includes(r.room_id));
+  if(onlyRoomIds!==null&&selected.length!==onlyRoomIds.length)throw new Error('Room readiness could not be verified.');
+  const unready=selected.filter(r=>r.status!=='ready');
   if(unready.length)throw new Error('Room not ready for check-in: '+unready.map(r=>r.name).join(', '));
-  const occupied=db.prepare(`SELECT r.name FROM booking_room_allocations a
+  const occupied=db.prepare(`SELECT r.name,a.room_id FROM booking_room_allocations a
     JOIN booking_room_allocations other ON other.room_id=a.room_id AND other.booking_id!=a.booking_id
     JOIN bookings b ON b.id=other.booking_id AND b.status='checked_in'
-    JOIN rooms r ON r.id=a.room_id WHERE a.booking_id=? LIMIT 1`).get(bookingId);
+    JOIN rooms r ON r.id=a.room_id WHERE a.booking_id=?`).all(bookingId)
+    .find(room=>onlyRoomIds===null||onlyRoomIds.includes(room.room_id));
   if(occupied)throw new Error('Room is still occupied by another checked-in booking: '+occupied.name);
 }
-export function dirtyRoomsAfterCheckout(db,bookingId,actor){
-  const rows=db.prepare('SELECT room_id FROM booking_room_allocations WHERE booking_id=?').all(bookingId);
-  for(const row of rows){
+// Shared housekeeping turnover rule: only physically released rooms become
+// dirty, with the corresponding audited checkout or room-move reason.
+function dirtyReleasedRooms(db,bookingId,actor,roomIds,reason){
+  for(const roomId of roomIds){
     db.prepare(`UPDATE room_housekeeping SET status='dirty',note='',updated_by=?,
-      updated_at=datetime('now') WHERE room_id=?`).run('checkout',row.room_id);
-    recordAudit(db,actor,'housekeeping.checkout_dirty','housekeeping',row.room_id,{booking_id:bookingId});
+      updated_at=datetime('now') WHERE room_id=?`).run(reason,roomId);
+    recordAudit(db,actor,'housekeeping.'+reason+'_dirty','housekeeping',roomId,{booking_id:bookingId});
   }
-  return rows.length;
+  return roomIds.length;
+}
+export function dirtyRoomsAfterMove(db,bookingId,actor,roomIds){
+  return dirtyReleasedRooms(db,bookingId,actor,roomIds,'room_move');
+}
+export function dirtyRoomsAfterCheckout(db,bookingId,actor){
+  const roomIds=db.prepare('SELECT room_id FROM booking_room_allocations WHERE booking_id=?').pluck().all(bookingId);
+  return dirtyReleasedRooms(db,bookingId,actor,roomIds,'checkout');
 }
