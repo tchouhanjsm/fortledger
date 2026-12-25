@@ -6,6 +6,7 @@ import { invoiceQuantity,normalizeInvoiceInput,normalizeDirectInvoiceInput } fro
 import { NET_PAYMENTS_SQL } from './payment-ledger.js';
 import { getBusinessSettings } from './business-settings.js';
 import {getActiveLogoId} from './hotel-logo.js';
+import {bookingEditToken} from './booking-transitions.js';
 
 // A standalone payment request is a download, never a reservation or receipt.
 export function directProforma(db,input){
@@ -16,11 +17,18 @@ export function directProforma(db,input){
     business:getBusinessSettings(db),logo_asset_id:getActiveLogoId(db),terms:FIXED_TERMS};
 }
 
-export function createProforma(db,bookingId,input={}){
+export function getBookingProforma(db,bookingId){
+  if(!Number.isSafeInteger(bookingId)||bookingId<1)throw new Error('Invalid booking ID');
+  const row=db.prepare("SELECT * FROM invoices WHERE booking_id=? AND kind='proforma'").get(bookingId);
+  return row?{...row,snapshot:JSON.parse(row.snapshot)}:null;
+}
+export function createProforma(db,bookingId,input={},{requireReview=false,actor=null}={}){
   if(!Number.isSafeInteger(bookingId)||bookingId<1)throw new Error('Invalid booking ID');
   return db.transaction(()=>{
-    const existing=db.prepare("SELECT * FROM invoices WHERE booking_id=? AND kind='proforma'").get(bookingId);
-    if(existing)return {...existing,snapshot:JSON.parse(existing.snapshot),already_existed:true};
+    const existing=getBookingProforma(db,bookingId);
+    // The immutable original is returned before any new-write validation.
+    // An uncertain retry can recover it, but cannot issue an edited document.
+    if(existing)return {...existing,already_existed:true};
     const booking=db.prepare(`
       SELECT b.*,r.name AS room_name,
       ${NET_PAYMENTS_SQL} AS paid_paise
@@ -28,6 +36,12 @@ export function createProforma(db,bookingId,input={}){
     `).get(bookingId);
     if(!booking)throw new Error('Booking not found');
     if(booking.status==='cancelled')throw new Error('Cannot invoice a cancelled booking');
+    const roomIds=db.prepare('SELECT room_id FROM booking_room_allocations WHERE booking_id=? ORDER BY room_id').pluck().all(bookingId);
+    if(((requireReview||input.expected_edit_token!==undefined)&&input.expected_edit_token!==bookingEditToken(booking,roomIds))||
+      ((requireReview||input.expected_actor_id!==undefined)&&input.expected_actor_id!==actor?.id)){
+      const error=new Error('Booking details or recorded payment changed since review, or review is missing. No proforma was issued. Refresh the booking review before issuing.');
+      error.code='STALE_PROFORMA_REVIEW';throw error;
+    }
     const details=normalizeInvoiceInput(input,booking);
     const totals=bookingTotals(booking);
     // A proforma is an immutable presentation of the agreed reservation,
@@ -54,7 +68,7 @@ export function createProforma(db,bookingId,input={}){
     const result=db.prepare("INSERT INTO invoices(booking_id,kind,number,snapshot) VALUES(?,'proforma',?,?)")
       .run(bookingId,number,JSON.stringify(snapshot));
     return {id:Number(result.lastInsertRowid),booking_id:bookingId,kind:'proforma',number,snapshot,already_existed:false};
-  })();
+  }).immediate();
 }
 
 export function getInvoice(db,id){

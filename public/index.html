@@ -715,7 +715,12 @@
 <dialog id="invoice-dialog" aria-labelledby="invoice-dialog-title"><form id="invoice-form">
   <div class="dialog-heading"><div><span class="eyebrow">PROFORMA INVOICE</span><h2 id="invoice-dialog-title">Review and issue</h2></div><button id="close-invoice" type="button" class="icon-btn" aria-label="Close">×</button></div>
   <p id="invoice-guidance" class="muted">Edit accommodation lines before issuing. Saved proformas are immutable.</p>
-  <div class="proforma-workspace">
+  <section id="linked-proforma-state" class="form-preview" hidden aria-label="Booking proforma status">
+    <p id="linked-proforma-message" role="status" aria-live="polite"></p>
+    <div id="linked-proforma-original"></div>
+    <button type="button" id="linked-proforma-check" class="secondary" hidden>Check original / refresh booking review</button>
+  </section>
+  <div class="proforma-workspace" id="invoice-edit-workspace">
   <div class="proforma-inputs">
   <fieldset id="direct-dates" class="form-grid" hidden disabled>
     <label>Check-in<input type="date" name="checkin" required></label>

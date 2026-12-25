@@ -89,7 +89,9 @@ export async function runBookingEditConcurrency(browser){
       checkin:'2027-03-10',checkout:'2027-03-11',rooms_count:2,room_ids:[],category:'Unassigned',
       meal_plan:'CP',nightly_rate:4500,amount_paid:1000,advance_method:'upi',request_id:randomUUID()}});
     assert.equal(groupResponse.status(),201);const groupId=(await groupResponse.json()).id;
-    assert.equal((await a.request.post(base+'/api/bookings/'+groupId+'/proforma',{data:{}})).status(),201);
+    const groupView=(await (await a.request.get(base+'/api/bookings')).json()).find(row=>row.id===groupId);
+    const managerActor=(await (await a.request.get(base+'/api/me')).json()).id;
+    assert.equal((await a.request.post(base+'/api/bookings/'+groupId+'/proforma',{data:{expected_edit_token:groupView.edit_review_token,expected_actor_id:managerActor}})).status(),201);
     const original=db.prepare('SELECT snapshot FROM invoices WHERE booking_id=?').get(groupId).snapshot;
     const refresh=async page=>{
       await page.click('#refresh-workspace');

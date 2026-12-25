@@ -131,7 +131,11 @@ try{
   const booking=await call('/api/bookings','POST',bookingBody,cookie);
   assert.equal(booking.status,201,'Synthetic booking and initial advance did not save');
   const id=booking.data.id;
-  const invoice=await call('/api/bookings/'+id+'/proforma','POST',{},cookie);
+  const booked=await call('/api/bookings','GET',undefined,cookie);
+  assert.equal(booked.status,200);
+  const reviewedBooking=booked.data.find(row=>row.id===id);
+  assert.match(reviewedBooking.edit_review_token,/^[a-f0-9]{64}$/);
+  const invoice=await call('/api/bookings/'+id+'/proforma','POST',{expected_edit_token:reviewedBooking.edit_review_token,expected_actor_id:0},cookie);
   assert.equal(invoice.status,201);
   const day='2030-01-11';
   const financeDesk=await call('/api/finance/desk','GET',undefined,cookie);

@@ -2807,6 +2807,7 @@ $('#staff-create').onsubmit=async event=>{
   finally{submit.disabled=false;}
 };
 let invoiceBookingId=null;
+let invoiceBookingReview=null,invoiceBookingActorId=null,linkedInvoiceState='ready',linkedInvoiceChecking=false;
 let invoiceBookingAfterCreate=false;
 $('#invoice-create-proforma').onclick=()=>{
   const id=Number($('#invoice-booking-select').value);
@@ -2886,10 +2887,10 @@ $('#draft-save').onclick=async()=>{
   finally{draftBusy=false;$('#draft-save').disabled=false;previewInvoice();}
 };
 async function closeInvoiceEditor(){
-  if(draftBusy||$('#invoice-form [type=submit]').dataset.busy==='true')return;
-  if(invoiceBookingId===null&&savedProforma!==JSON.stringify(directBody($('#invoice-form')))){
+  if(draftBusy||linkedInvoiceChecking||$('#invoice-form [type=submit]').dataset.busy==='true')return;
+  if(savedProforma!==JSON.stringify(directBody($('#invoice-form')))){
     const discard=await confirmAction({title:'Discard unsaved changes?',
-      detail:'Return to the proforma and choose Save draft to keep your changes.',
+      detail:invoiceBookingId===null?'Return to the proforma and choose Save draft to keep your changes.':'Your unsaved recipient and line changes have not been issued. The saved original, if any, remains unchanged.',
       confirmLabel:'Discard changes',danger:true});
     if(!discard)return;
   }
@@ -2965,6 +2966,12 @@ function refreshRoomDescriptions(){
       list.append(new Option('',category+' - '+plan.value+' basis'));
 }
 function invoiceMode(direct){
+  invoiceBookingReview=null;invoiceBookingActorId=null;linkedInvoiceState='ready';
+  $('#linked-proforma-state').hidden=true;
+  $('#linked-proforma-message').textContent='';
+  $('#linked-proforma-original').replaceChildren();
+  $('#linked-proforma-check').hidden=true;
+  $('#invoice-edit-workspace').hidden=false;
   clearInvoiceOptions();refreshRoomDescriptions();
   activeDraft=null;
   $('#draft-status').textContent='';
@@ -3082,7 +3089,7 @@ function renderProformaPaper(details,paid){
 }
 function previewInvoice(){
   const form=$('#invoice-form'),invoice=$('#invoice-totals'),issue=form.querySelector('[type=submit]');
-  const booking=bookings.find(b=>b.id===invoiceBookingId);
+  const booking=invoiceBookingReview;
   const direct=invoiceBookingId===null;
   try{
     const body=directBody(form);
@@ -3096,7 +3103,7 @@ function previewInvoice(){
     invoice.textContent=details.lines.length+' line(s) · Total '+money(details.total_paise)+
       ' · Advance '+money(paid)+' · Due '+money(Math.max(0,details.total_paise-paid))+
       (direct?' · GST included '+money(details.gst_paise):' · Matches booking');
-    issue.disabled=draftBusy||issue.dataset.busy==='true';
+    issue.disabled=draftBusy||issue.dataset.busy==='true'||(!direct&&linkedInvoiceState!=='ready');
     return !issue.disabled;
   }catch(error){
     $('#proforma-paper').textContent='Preview unavailable: '+error.message;
@@ -3105,18 +3112,76 @@ function previewInvoice(){
     return false;
   }
 }
+function linkedInvoiceNotice(state,message){
+  linkedInvoiceState=state;
+  $('#linked-proforma-state').hidden=false;
+  $('#linked-proforma-message').textContent=message;
+  $('#linked-proforma-check').hidden=state==='original'||state==='ready';
+  previewInvoice();
+}
+function showIssuedProforma(invoice,{keepDraft=true}={}){
+  if(invoice.booking_id!==invoiceBookingId||!Number.isSafeInteger(invoice.id)||!invoice.snapshot)
+    throw new Error('Issued proforma could not be verified. Check the original before continuing.');
+  const s=invoice.snapshot,original=$('#linked-proforma-original');
+  original.replaceChildren(label('strong','Saved original '+invoice.number+' · '+s.issued_on),
+    label('p','Bill to: '+(s.bill_to||s.company_name||s.guest_name)),
+    ...(s.bill_to_address?[label('p',s.bill_to_address)]:[]),
+    label('p','Guest/group: '+s.guest_name+' · Stay '+s.checkin+' → '+s.checkout));
+  const lines=s.lines??[{description:s.category+' - '+s.meal_plan+' basis',rooms:s.rooms_count,
+    nights:s.nights,rate_paise:s.nightly_rate_paise,total_paise:s.total_paise}];
+  for(const line of lines)
+    original.append(label('p',line.rooms+' × '+line.description+' · '+line.nights+' night(s) × '+money(line.rate_paise)+' · '+money(line.total_paise)));
+  original.append(label('p','Total '+money(s.total_paise)+' · Advance '+money(s.paid_paise)+' · Due '+money(s.due_paise)));
+  const terms=label('details');terms.open=true;
+  terms.append(label('summary','Original issued terms'),label('p',s.terms||'No terms stored on this historical original.'));
+  const link=label('a','View original PDF','secondary');
+  link.href='/api/invoices/'+invoice.id+'/pdf';link.setAttribute('download','');
+  original.append(terms,link);
+  $('#invoice-edit-workspace').hidden=!keepDraft;
+  $('#invoice-dialog-title').textContent='Issued proforma · original';
+  $('#invoice-guidance').textContent=keepDraft?
+    'The editor below is a separate unsaved draft, not the immutable original. Its recipient and line changes cannot replace the issued document.':
+    'This is the original saved proforma. Its recipient, terms and amounts are unchanged.';
+  linkedInvoiceNotice('original','An original proforma already exists. No new document was issued or updated. View the actual saved original before sharing.');
+}
+async function checkLinkedProforma(){
+  const bookingId=invoiceBookingId;
+  if(bookingId===null)return;
+  const result=await api('/api/bookings/'+bookingId+'/proforma',{cache:'no-store'});
+  if(result.invoice){showIssuedProforma(result.invoice);return true;}
+  if(result.invoice!==null)throw new Error('Original proforma lookup was not verified.');
+  return false;
+}
+$('#linked-proforma-check').onclick=async()=>{
+  if(invoiceBookingId===null||$('#invoice-form [type=submit]').dataset.busy==='true')return;
+  const button=$('#linked-proforma-check');button.disabled=true;linkedInvoiceChecking=true;
+  try{
+    if(currentUser?.id!==invoiceBookingActorId)throw new Error('Signed-in operator changed; reopen the booking first.');
+    if(await checkLinkedProforma())return;
+    const current=(await api('/api/bookings',{cache:'no-store'})).find(b=>b.id===invoiceBookingId);
+    if(!current||current.status==='cancelled')throw new Error('Booking no longer available for issuing.');
+    invoiceBookingReview=current;
+    linkedInvoiceNotice('ready','No issued original found. Review the current booking: '+current.guest_name+
+      (current.company_name?' · '+current.company_name:'')+' · '+current.checkin+' → '+current.checkout+' · Booked total '+money(current.total_paise)+
+      ' · Advance '+money(current.paid_paise)+'. Your unsaved recipient and lines were retained. Review them before issuing.');
+    $('#invoice-error').textContent='';
+  }catch(error){linkedInvoiceNotice('unknown','Could not verify the original or current booking: '+error.message+'. Nothing new was issued. Check again before continuing.');}
+  finally{button.disabled=false;linkedInvoiceChecking=false;}
+};
 function createInvoice(booking){
   const existing=invoices.find(x=>x.booking_id===booking.id);
-  if(existing){window.location.href='/api/invoices/'+existing.id+'/pdf';return;}
   invoiceBookingId=booking.id;
   const form=invoiceMode(false);
+  invoiceBookingReview=booking;invoiceBookingActorId=currentUser?.id;
   form.elements.namedItem('guest_name').value=booking.guest_name;
   form.elements.namedItem('bill_to').value=booking.company_name||booking.guest_name;
   suggestBillingAddress();
   $('#invoice-line-list').replaceChildren();
   makeInvoiceLine({description:(booking.assigned_room||booking.category)+' - '+booking.meal_plan+' basis',
     rooms:booking.rooms_count,nights:booking.nights,rate:booking.nightly_rate_paise/100});
+  savedProforma=JSON.stringify(directBody(form));
   $('#invoice-error').textContent='';
+  if(existing)showIssuedProforma(existing,{keepDraft:false});
   $('#invoice-dialog').showModal();
 }
 $('#add-invoice-line').onclick=()=>{
@@ -3167,11 +3232,32 @@ $('#invoice-form').onsubmit=async event=>{
       await downloadDirectProforma(form,body);
       return;
     }
-    const invoice=await api('/api/bookings/'+invoiceBookingId+'/proforma',
-      {method:'POST',body:JSON.stringify(body)});
-    $('#invoice-dialog').close();
-    await load();
-    window.location.href='/api/invoices/'+invoice.id+'/pdf';
+    // Keep the reviewed fields fixed until the issue outcome is known. A
+    // lost response must never present a changed draft as the issued original.
+    const fields=[...form.querySelectorAll('#invoice-edit-workspace input,#invoice-edit-workspace textarea,#invoice-edit-workspace button')];
+    const disabled=fields.map(field=>field.disabled);
+    fields.forEach(field=>field.disabled=true);
+    try{
+      let invoice;
+      try{
+        invoice=await api('/api/bookings/'+invoiceBookingId+'/proforma',
+          {method:'POST',body:JSON.stringify({...body,expected_edit_token:invoiceBookingReview?.edit_review_token,
+            expected_actor_id:invoiceBookingActorId})});
+      }catch(error){
+        linkedInvoiceNotice('unknown','Issue not confirmed: '+error.message+'. Check the original before trying again.');
+        try{
+          if(!await checkLinkedProforma())linkedInvoiceNotice('review','No issued original was found. Refresh the current booking review before trying again. Your unsaved edits are retained.');
+        }catch(lookupError){
+          linkedInvoiceNotice('unknown','Issue not confirmed and original lookup unavailable: '+lookupError.message+'. Your unsaved edits remain. Check again before trying another issue.');
+        }
+        return;
+      }
+      if(invoice.already_existed){showIssuedProforma(invoice);return;}
+      try{await load();}
+      catch(error){showIssuedProforma(invoice);return;}
+      $('#invoice-dialog').close();
+      window.location.href='/api/invoices/'+invoice.id+'/pdf';
+    }finally{fields.forEach((field,index)=>field.disabled=disabled[index]);}
   }catch(error){$('#invoice-error').textContent=error.message;}
   finally{
     delete button.dataset.busy;

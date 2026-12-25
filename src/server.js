@@ -39,7 +39,7 @@ import {configuredLanPrinter,saveLanPrinterSettings,printerDiagnosticRequest,
 import {runPrinterSelfTest} from './epson-diagnostic-slip.js';
 import { openDatabase, assertAvailability } from './database.js';
 import { bookingTotals, nightsBetween, toPaise } from './finance.js';
-import { directProforma,createProforma,getInvoice,listInvoices,listDirectDrafts,getDirectDraft,saveDirectDraft } from './invoices.js';
+import { directProforma,createProforma,getBookingProforma,getInvoice,listInvoices,listDirectDrafts,getDirectDraft,saveDirectDraft } from './invoices.js';
 import { streamProformaPdf } from './invoice-pdf.js';
 import { getBusinessSettings,updateBusinessSettings } from './business-settings.js';
 import {importMenuCsv,planMenuImport,listMenu,listMenuForManagement,setMenuItemAvailability,updateMenuItemPrice,createRestaurantBill,restaurantBillRequest,listRestaurantBills,linkManualRoomCharge} from './restaurant.js';
@@ -728,9 +728,13 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
       streamProformaPdf(snapshot,res,getLogoAsset(db,snapshot.logo_asset_id));
     }catch(error){next(error);}
   });
+  app.get('/api/bookings/:id/proforma',(req,res,next)=>{
+    try{res.set('Cache-Control','no-store').json({invoice:getBookingProforma(db,Number(req.params.id))});}
+    catch(error){next(error);}
+  });
   app.post('/api/bookings/:id/proforma',(req,res,next)=>{
     try{
-      const invoice=createProforma(db,Number(req.params.id),req.body);
+      const invoice=createProforma(db,Number(req.params.id),req.body,{requireReview:Boolean(authRecord),actor:req.actor});
       res.status(invoice.already_existed?200:201).json(invoice);
     }catch(e){next(e);}
   });
@@ -980,7 +984,7 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
     }catch(error){next(error);}
   });
   app.use((err,req,res,_next)=>{
-    if(['FOLIO_REVIEW_STALE','STALE_BOOKING_EDIT'].includes(err.code))return res.status(409).json({error:err.message,code:err.code});
+    if(['FOLIO_REVIEW_STALE','STALE_BOOKING_EDIT','STALE_PROFORMA_REVIEW'].includes(err.code))return res.status(409).json({error:err.message,code:err.code});
     const isConflict=/availability|capacity|already assigned|Not enough|^Room out of service|^Assigned room is out of service|Existing room assignment conflicts|reservations exceed|Menu price or GST rate changed since review|Menu availability changed since review|Menu changed after the built-in preview|Restaurant table visibility changed since review|Restaurant table setup changed since preview|Dining table is no longer available|Menu item not found or unavailable/i.test(err.message);
     const isDuplicate=/UNIQUE constraint/.test(err.message);
     res.status(isConflict||isDuplicate?409:400).json({error:isDuplicate?'Room name already exists':err.message});
