@@ -52,6 +52,7 @@ export function dailyCollections(db,date){
   for(const totals of Object.values(by_method))
     totals.net_collected_paise=totals.hotel_paise+totals.restaurant_paise-totals.refund_paise;
   const sum=key=>Object.values(by_method).reduce((total,m)=>total+m[key],0);
+  const restaurant_bills_created_count=db.prepare(`SELECT COUNT(*) n FROM restaurant_bills WHERE ${LOCAL_DATE}=?`).get(date).n;
   const unmatched=db.prepare(`SELECT COUNT(*) AS count,COALESCE(SUM(total_paise),0) AS amount_paise
     FROM restaurant_bills WHERE payment_method='room' AND booking_id IS NULL`).get();
   const unpaid=db.prepare(`SELECT COUNT(*) AS count,COALESCE(SUM(b.total_paise),0) AS amount_paise
@@ -62,6 +63,7 @@ export function dailyCollections(db,date){
     by_method,
     hotel_received_paise:sum('hotel_paise'),
     restaurant_received_paise:sum('restaurant_paise'),
+    restaurant_bills_created_count,
     refunds_recorded_paise:sum('refund_paise'),
     net_collections_paise:sum('net_collected_paise'),
     expenses_paid_paise:sum('expense_paise'),

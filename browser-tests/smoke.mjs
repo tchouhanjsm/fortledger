@@ -1,4 +1,5 @@
 import {runFinanceFreshnessSmoke} from './finance-freshness-smoke.mjs';
+import {runRestaurantBusinessDate} from './restaurant-business-date.mjs';
 /* Real Chromium smoke: disposable in-memory hotel, no external API or actual guests. */
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
@@ -422,6 +423,7 @@ try{
       assert.match(await receiptLink.getAttribute('href'),/\/api\/restaurant\/bills\/1\/receipt/);
       // New restaurant workspace remains readable in a real 1440px browser:
       // collected means an actually recorded payment, never an unpaid room bill.
+      await page.waitForFunction(()=>document.querySelector('#restaurant-today-bills').textContent==='1'&&document.querySelector('#restaurant-today-collected').textContent.includes('80.00'));
       assert.equal(await page.locator('#restaurant-today-bills').textContent(),
         '1',"A current synthetic cash bill should appear in today's IST overview");
       assert.match(await page.locator('#restaurant-today-collected').textContent(),/80\.00/);
@@ -515,6 +517,7 @@ try{
   await runHistoricalPdfIdentificationsSmoke(browser);
   await runLanPrinterOwnerSetupSmoke(browser);
   await runFinanceFreshnessSmoke(browser);
+  await runRestaurantBusinessDate(browser);
   console.log('PASS: Chromium receipt-loss reconciliation, booking/payment flow, responsive 320(reflow proxy)/360/390/768/1024/1280/1440/1920 px.');
 }finally{
   await browser?.close();
