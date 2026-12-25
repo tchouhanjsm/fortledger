@@ -415,7 +415,10 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
     }catch(error){next(error);}
   });
   app.get('/api/restaurant/checked-in',(_req,res)=>{
-    res.json(db.prepare("SELECT id,guest_name,category,status FROM bookings WHERE status='checked_in' ORDER BY guest_name").all());
+    res.json(db.prepare(`SELECT b.id,b.guest_name,b.category,b.status,
+      (SELECT group_concat(r.name,', ' ORDER BY r.id) FROM booking_room_allocations a
+       JOIN rooms r ON r.id=a.room_id WHERE a.booking_id=b.id) AS assigned_room
+      FROM bookings b WHERE b.status='checked_in' ORDER BY b.guest_name,b.id`).all());
   });
   app.get('/api/restaurant/tables',(_req,res)=>res.json(listRestaurantTables(db)));
   app.get('/api/restaurant/tables/all',(_req,res)=>res.json(listRestaurantTables(db,{includeInactive:true})));
@@ -529,7 +532,7 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
     catch(error){next(error);}
   });
   app.get('/api/restaurant/bills/request/:requestId',(req,res,next)=>{
-    try{res.json(restaurantBillRequest(db,req.params.requestId));}
+    try{res.set('Cache-Control','no-store').json(restaurantBillRequest(db,req.params.requestId));}
     catch(error){next(error);}
   });
   app.get('/api/restaurant/bills',(_req,res)=>res.json(listRestaurantBills(db)));

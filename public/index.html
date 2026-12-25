@@ -327,13 +327,17 @@
     <div id="maintenance-list"></div>
   </div>
 </section>
-<section id="restaurant" class="panel">
+<section id="restaurant" class="panel" hidden>
   <div class="panel-head"><div><h2>Restaurant POS</h2><p>Choose dishes, review amounts and save once. Receipts are printed only after saving.</p></div></div>
   <nav class="restaurant-jump-links" aria-label="Restaurant workspace">
     <button type="button" class="secondary" id="restaurant-jump-new">New bill</button>
     <button type="button" class="secondary" id="restaurant-jump-history">Saved bills</button>
     <button type="button" class="secondary" id="restaurant-jump-menu">My Profile</button>
   </nav>
+  <div id="bill-recovery" role="status" hidden>
+    <p id="bill-recovery-note"></p>
+    <button class="secondary" type="button" id="check-bill-save">Check previous bill</button>
+  </div>
   <div id="restaurant-editor-anchor" class="restaurant-section-heading"><div><h3>1. Prepare a bill</h3><p class="muted">Search the menu, select quantities, then review the unsaved draft.</p></div><span class="restaurant-step">Draft → Review → Save</span></div>
   <div class="restaurant-flex" id="restaurant-pos-editor">
     <div class="pos-menu-panel"><div class="restaurant-pane-heading"><h3>Menu</h3><span class="muted">Tap + Add</span></div><input id="menu-search" type="search" placeholder="Search all menu items" aria-label="Search menu"><div id="menu-categories" class="pos-categories" role="group" aria-label="Filter menu by category"></div><p id="menu-result-count" class="muted" aria-live="polite"></p><div id="menu-items"></div></div>
@@ -342,7 +346,7 @@
         <select id="restaurant-table"><option value="">Walk-in / no table</option></select>
       </label>
       <p class="muted" id="restaurant-table-help">Table names are optional receipt labels, not open orders or reserved seats.</p>
-      <label class="restaurant-field">Payment handling<select id="restaurant-method"><optgroup label="Payment received now"><option value="cash">Cash received</option><option value="upi">UPI received</option><option value="card">Card received</option></optgroup><optgroup label="Unpaid guest charge"><option value="room">Charge to room — settle later</option></optgroup></select></label>
+      <label class="restaurant-field">Payment handling<select id="restaurant-method"><option value="" disabled>Choose payment handling</option><optgroup label="Payment received now"><option value="cash">Cash received</option><option value="upi">UPI received</option><option value="card">Card received</option></optgroup><optgroup label="Unpaid guest charge"><option value="room">Charge to room — settle later</option></optgroup></select></label>
       <p id="restaurant-payment-hint" class="muted" role="status">Cash / UPI / card: only select after the payment has actually been received and verified by staff.</p>
       <div id="room-charge-choice" hidden>
         <label class="restaurant-field">Checked-in guest or manual entry<select id="restaurant-guest"></select></label>
