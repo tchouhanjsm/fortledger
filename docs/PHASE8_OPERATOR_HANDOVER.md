@@ -6,7 +6,7 @@
 ## 1. Protect the current installation before any change
 
 1. Record the installed build and commit on the hotel PC. For a packaged installation, open `installer-build.json` in the program folder (default `%LOCALAPPDATA%\Programs\FortLedger`) and record `version`, `build_number`, and `sha`. For a source checkout, run `git rev-parse HEAD`. If the identity file is absent, record the Windows Installed Apps version and mark the commit unknown.
-2. Confirm the matching `.flbk` ledger and `.flba` owner companion are on independently protected storage. Retrieve the passphrase separately and run the rehearsal below. Keep the source machine and its `%LOCALAPPDATA%\FortLedger\data` directory intact. Use FortLedger's backup command to capture a running ledger.
+2. Confirm the matching `.flbk` ledger and `.flba` owner companion are on independently protected storage. Retrieve the passphrase separately and run the rehearsal below. Keep the source machine and its `%LOCALAPPDATA%\FortLedger\data` directory intact. On the installed desktop, use **My Profile → Protected backups → Prepare independent recovery backup** to capture the running ledger; use the source backup command only in a tested checkout.
 3. Finish active reservations and restaurant sales. The packaged installation uses the local owner's [Windows update procedure](WINDOWS_UPDATE_NO_REINSTALL_AND_PORT_3000.md). For a source checkout, stop the app using Ctrl+C, confirm no FortLedger instance is serving port 3000, and use `scripts/windows-update.ps1` for its verified pre-update snapshot and update.
 
 ## 2. Rehearse the actual encrypted backup without replacing live data
@@ -103,20 +103,20 @@ Final tax invoice issuance remains **disabled**. Present `docs/COMPLIANCE_REVIEW
 
 ## 7. Go/no-go and recovery decision
 
-Use `npm.cmd run release:check -- --json` for **machine diagnostics**, never as a physical certification. The command intentionally returns nonzero and `NOT RELEASED` until independent approval mechanisms exist.
+On the installed desktop, use **My Profile → Release readiness → Review release readiness** and **My Profile → Protected backups → Verify latest backup** as the local owner. If startup fails, use **FortLedger tray → Copy startup diagnostic**, or the startup-error dialog. Only in a tested source checkout use `npm.cmd run release:check -- --json`; it intentionally returns nonzero and `NOT RELEASED` until independent approval mechanisms exist. These are machine diagnostics, never physical certification.
 
 Record one manual private acceptance sheet containing **date, tested device, operator, pass/fail, evidence reference and corrective action** for each gate: Windows replacement restore, Epson paper output, GST accountant sign-off, real-device staff UX and independent encrypted-backup storage. The hotel owner keeps this sheet offline/private. **Any missing or failed gate means NO-GO.**
 
 ### If an update is faulty (safe rollback decision)
 
-- Stop the app and do not create new transactions. Identify the pre-update SHA and verified backup directory printed by `scripts/windows-update.ps1`.
+- Stop the app and do not create new transactions. For a packaged update, preserve the installed build identity, original paired backups and any source-update rollback staging directory/journal. The pre-update SHA and verified backup directory printed by `scripts/windows-update.ps1` apply only to a source checkout.
 - **Do not blindly git-reset or downgrade a migrated live database.** A new schema may be incompatible with older code; first decide with the technician whether rolling forward with a fix is safer.
 - For a reviewed offline rollback, preserve a copy of the *current* database and credential file, validate the pre-update snapshot and ensure any post-backup bookings/payments are reconciled before deciding to restore. An old snapshot necessarily omits activity after it was taken.
-- Restore only to the approved target while FortLedger is stopped, using `npm.cmd run restore -- <validated-snapshot> <target-database> --confirm`. Keep its automatically made `before-restore` safety copy. Restore credentials only from the matching verified backup and verify login; do not erase newer records by trial and error.
+- A technician may use the reviewed restore helper only on an agreed stopped target after preserving current files and reconciling post-backup records. In a tested source checkout its command is `npm.cmd run restore -- <validated-snapshot> <target-database> --confirm`; keep the automatically made `before-restore` safety copy. For replacement Windows use the bundled-runtime procedure in sections 2–3. Restore credentials only from the matching verified backup and verify login; do not erase newer records by trial and error.
 - If recovery cannot be demonstrated, remain offline and use a separately approved manual process; do not claim the software is production-ready.
 
 **Release status stays:** `NOT RELEASED` until actual external-device evidence and accountant approval have been completed.
 
 ## Live build sync and read-only hotel verification
 
-After approving GitHub `main`, use the two-stage [Windows live sync and test guide](LIVE_SYNC_ACCEPTANCE.md): the existing stopped-app `windows-update.ps1` creates a verified pre-update backup and fast-forwards the code, then `windows-live-check.ps1` checks the running local service and diagnostics without changing guest records. A pass is not production certification.
+For source checkouts only, after approving GitHub `main`, use the two-stage [Windows live sync and test guide](LIVE_SYNC_ACCEPTANCE.md): the existing stopped-app `windows-update.ps1` creates a verified pre-update backup and fast-forwards the code, then `windows-live-check.ps1` checks the running local service and diagnostics without changing guest records. Installed desktop packages use the [owner Windows update procedure](WINDOWS_UPDATE_NO_REINSTALL_AND_PORT_3000.md) instead. A pass is not production certification.
