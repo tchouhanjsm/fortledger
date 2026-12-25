@@ -206,3 +206,22 @@ test('launcher exposes a safe read-only startup diagnostic without depending on 
   assert.match(guide,/Copy startup diagnostic/);
   assert.match(guide,/phone certificates and firewall restrictions are unchanged/);
 });
+
+test('packaged restart smoke exercises a synthetic blocked startup without claiming a verified GUI restart',()=>{
+  const smoke=file('scripts/windows-desktop-package-smoke.mjs');
+  const launcher=file('scripts/windows-desktop-launcher.cs');
+  assert.match(smoke,/Object\.entries\(process\.env\)\.filter/);
+  assert.match(smoke,/startsWith\('FORTLEDGER_'\)/);
+  assert.match(smoke,/blocker\.listen\(3000,'127\.0\.0\.1'/);
+  assert.match(smoke,/nativeProbe\(false\)/);
+  assert.match(smoke,/failed\.code,1/);
+  assert.match(smoke,/digest\(authFile\),ownerDigest/);
+  assert.match(smoke,/const reopenedCookie=await ownerLogin\(\)/);
+  assert.match(smoke,/snapshot\(reopenedCookie\),before/);
+  assert.match(smoke,/integrity_check/);
+  assert.match(smoke,/foreign_key_check/);
+  assert.match(smoke,/NOT VERIFIED: unattended native GUI restart or physical hotel-device recovery/);
+  assert.match(launcher,/FortLedger is attempting to reopen the preserved application/);
+  assert.match(launcher,/Wait for the login screen/);
+  assert.doesNotMatch(launcher,/Your existing app was restarted/);
+});
