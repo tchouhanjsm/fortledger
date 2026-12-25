@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {bookingTotals} from './finance.js';
 import {hotelBusinessDate} from './hotel-clock.js';
 import {NET_PAYMENTS_SQL} from './payment-ledger.js';
 import {getGuestFolio} from './folio.js';
@@ -73,6 +74,27 @@ export function transitionBooking(db,id,status,{actor,acknowledge_balance=false,
       ...(caseReview?{checkout_document_case_id:caseReview.id,invoice_issued:false}:{})};
   })();
 }
+// Only an unambiguous category-level original leaves physical rooms open.
+export function bookingEditMode(db,booking,roomIds){
+  if(!['reserved','checked_in'].includes(booking.status))return 'locked';
+  const invoice=db.prepare("SELECT snapshot FROM invoices WHERE booking_id=? AND kind='proforma'").get(booking.id);
+  if(!invoice)return 'edit';
+  if(booking.status!=='reserved'||roomIds.length>=booking.rooms_count)return 'locked';
+  let s;
+  try{s=JSON.parse(invoice.snapshot);}catch{return 'locked';}
+  const totals=bookingTotals(booking);
+  if(!s||typeof s!=='object'||s.kind!=='proforma'||s.room_name!==null||s.category!==booking.category||
+    s.checkin!==booking.checkin||s.checkout!==booking.checkout||s.rooms_count!==booking.rooms_count||
+    s.meal_plan!==booking.meal_plan||s.nightly_rate_paise!==booking.nightly_rate_paise||
+    s.nights!==totals.nights||s.total_paise!==totals.total_paise||
+    !Array.isArray(s.lines)||s.lines.length!==1)return 'locked';
+  const line=s.lines[0];
+  return line&&line.description===booking.category+' - '+booking.meal_plan+' basis'&&
+    line.rooms===booking.rooms_count&&line.nights===totals.nights&&
+    line.rate_paise===booking.nightly_rate_paise&&line.total_paise===totals.total_paise?
+    'allocate':'locked';
+}
+
 export function assertBookingEditAllowed(db,id,current){
   if(current.status==='cancelled'||current.status==='checked_out')
     throw new Error('Completed or cancelled bookings cannot be edited');

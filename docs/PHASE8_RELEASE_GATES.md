@@ -52,3 +52,9 @@ Current proforma and review-only tax drafts are **not statutory invoices**. Writ
 
 ## Use the existing password-protected hotel Wi-Fi for phones
 A second staff SSID is **not required**. The Windows PC may be on router Ethernet and an authorized phone on the same router's password-protected Wi-Fi, connecting over authenticated HTTPS to the PC's private IP. The security gate still requires real phone TLS trust, individual account and role verification, firewall restricted to the intended subnet, owner/device revocation, **denied outside-LAN access** and no public port forwarding. Shared Wi-Fi permits anyone with the password to reach the sign-in page; it is **not proof of guest isolation**. Use separate guest Wi-Fi or router controls if guest devices should not be able to reach the login screen.
+
+
+### Category-held proforma room assignment
+- A reserved booking with an immutable, unambiguous default category/meal-plan proforma may add compatible physical rooms through the existing booking editor. Prior assignments remain selected; no contracted dates, guest, rate, notes or payment fields are changed, and the original PDF remains unchanged.
+- Verify with separate authorized staff sessions: partial assignment, stale review rejection, completion, then check-in. Confirm exact original snapshot/terms, receipt history and invoice sequence remain unchanged. Named/custom-description proformas stay locked; do not infer a room promise or amend an issued document.
+- Automated synthetic acceptance does not replace supervised staff and hotel-PC verification.

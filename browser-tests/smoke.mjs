@@ -331,7 +331,16 @@ try{
       await page.evaluate(()=>{window.location.hash='bookings';});
       await page.locator('#bookings').waitFor({state:'visible'});
       const issuedRow=page.locator('.booking-row').filter({hasText:'Synthetic Browser Guest'});
-      assert.equal(await issuedRow.getByRole('button',{name:'Edit',exact:true}).isEnabled(),false);
+      // The unassigned category-only proforma still locks all commercial
+      // fields; only physical assignment is available through this editor.
+      assert.equal(await issuedRow.getByRole('button',{name:'Edit',exact:true}).count(),0);
+      await issuedRow.getByRole('button',{name:'Assign rooms',exact:true}).click();
+      await page.locator('#booking-dialog').waitFor({state:'visible'});
+      for(const name of ['guest_name','checkin','checkout','nightly_rate','category','rooms_count'])
+        assert.equal(await page.locator('#booking-form [name="'+name+'"]').isDisabled(),true);
+      assert.match(await page.locator('#form-total').textContent(),/Issued proforma.*remain unchanged/);
+      await page.locator('#cancel-dialog').click();
+      await page.locator('#booking-dialog').waitFor({state:'hidden'});
       await issuedRow.getByText('More actions',{exact:true}).click();
       await issuedRow.getByRole('button',{name:'View / edit notes'}).click();
       await page.locator('#booking-notes-form [name="stay_notes"]').fill('New synthetic instruction after proforma');

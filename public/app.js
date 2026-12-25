@@ -335,7 +335,7 @@ function renderBookings(){
       due.append(label('strong',money(b.total_paise)),label('small','Due '+money(outstandingFolio(b))));
     }
     const actions=label('div',undefined,'row-actions');
-    const edit=label('button','Edit','secondary');edit.disabled=!can('bookings.write')||['cancelled','checked_out'].includes(b.status)||invoices.some(i=>i.booking_id===b.id);edit.onclick=()=>openEdit(b);
+    const edit=label('button',b.edit_mode==='allocate'?'Assign rooms':'Edit','secondary');edit.disabled=!can('bookings.write')||b.edit_mode==='locked';edit.onclick=()=>openEdit(b);
     const payment=label('button','+ Payment','secondary');
     const pendingPayment=hasPendingPayment(b.id);
     if(pendingPayment)payment.textContent='Recover payment';
@@ -677,7 +677,8 @@ function renderRooms(){
   const existing=categorySelect.value;
   categorySelect.replaceChildren(...[...new Set(rooms.filter(x=>x.active).map(x=>x.category))].map(c=>{const option=label('option',c);option.value=c;return option;}));
   if([...categorySelect.options].some(o=>o.value===existing))categorySelect.value=existing;
-  updateRoomOptions();
+  const selected=$('#booking-dialog').open&&editingBookingReview?.allocationOnly?[...$('#room-assignment-list').querySelectorAll('input:checked')].map(input=>Number(input.value)):[];
+  updateRoomOptions(selected);
 }
 function updateRoomOptions(selected=[]){
   const list=$('#room-assignment-list'),category=$('#category-select').value;
@@ -687,7 +688,7 @@ function updateRoomOptions(selected=[]){
     const item=label('label',undefined,'room-choice');
     const checkbox=label('input');checkbox.type='checkbox';checkbox.value=room.id;checkbox.checked=chosen.has(room.id);
     item.append(checkbox,label('span',room.name+(room.out_of_service_today?' · Out of service today':'')));
-    if(room.out_of_service_today&&!checkbox.checked)checkbox.disabled=true;
+    if((room.out_of_service_today&&!checkbox.checked)||(editingBookingReview?.allocationOnly&&editingBookingReview.roomIds.includes(room.id)))checkbox.disabled=true;
     list.append(item);
   }
   if(!list.children.length)list.append(label('p','Set up physical rooms for this category first.','muted'));
@@ -3053,8 +3054,13 @@ $('#booking-dialog').addEventListener('cancel',event=>{
   if(bookingFormSnapshot()!==bookingFormBaseline&&
      !confirm('Discard unsaved booking changes? No reservation will be saved.'))event.preventDefault();
 });
+function setAllocationEditorMode(locked){
+  for(const field of $('#booking-form').elements)
+    if(field.name&&field.id!=='initial-advance'&&field.id!=='advance-method')field.disabled=locked;
+}
 function openNew(){
   editingId=null;editingBookingReview=null;
+  setAllocationEditorMode(false);
   const f=$('#booking-form');f.reset();
   delete f.dataset.pendingRequestId;
   refreshGuestPicker('');
@@ -3065,7 +3071,11 @@ function openNew(){
   setMessage('');updateRoomOptions();updatePreview();captureBookingBaseline();$('#booking-dialog').showModal();
 }
 function openEdit(b){
-  editingId=b.id;editingBookingReview={token:b.edit_review_token,paid_paise:b.paid_paise,actorId:currentUser?.id,status:b.status,roomIds:b.room_ids||[]};
+  if(!can('bookings.write')||b.edit_mode==='locked'){
+    alert('This booking cannot be edited. Issued proformas and completed bookings remain locked.');return;
+  }
+  setAllocationEditorMode(b.edit_mode==='allocate');
+  editingId=b.id;editingBookingReview={token:b.edit_review_token,paid_paise:b.paid_paise,actorId:currentUser?.id,status:b.status,roomIds:b.room_ids||[],allocationOnly:b.edit_mode==='allocate',roomsCount:b.rooms_count};
   const form=$('#booking-form');form.reset();
   delete form.dataset.pendingRequestId;
   refreshGuestPicker(b.guest_id||'');
@@ -3075,12 +3085,17 @@ function openEdit(b){
   });
   $('#category-select').value=b.category;updateRoomOptions(b.room_ids||[]);
   $('#booking-extras').open=Boolean(b.pickup_notes||b.stay_notes);
-  $('#dialog-title').textContent='Edit booking';$('#booking-submit').textContent='Save changes';
+  $('#dialog-title').textContent=editingBookingReview.allocationOnly?'Assign physical rooms':'Edit booking';$('#booking-submit').textContent=editingBookingReview.allocationOnly?'Save room assignment':'Save changes';
   $('#initial-advance').disabled=true;$('#initial-advance').closest('label').hidden=true;
   $('#advance-method').disabled=true;$('#advance-method').closest('label').hidden=true;
   setMessage('');updatePreview();captureBookingBaseline();$('#booking-dialog').showModal();
 }
 function updatePreview(){
+  if(editingBookingReview?.allocationOnly){
+    const count=$('#room-assignment-list').querySelectorAll('input:checked').length;
+    $('#form-total').textContent=count+' of '+editingBookingReview.roomsCount+' rooms assigned. Issued proforma, booking terms and payments remain unchanged.';
+    return;
+  }
   const form=$('#booking-form');const data=Object.fromEntries(new FormData(form));
   const a=Date.parse(data.checkin+'T00:00:00Z'),b=Date.parse(data.checkout+'T00:00:00Z');
   const nights=Number.isFinite(a)&&Number.isFinite(b)?(b-a)/86400000:0;
@@ -5176,7 +5191,8 @@ $('#booking-form').onsubmit=async e=>{
   if(bookingSavePending)return;
   const form=e.currentTarget, data=Object.fromEntries(new FormData(form));
   data.room_ids=[...document.querySelectorAll('#room-assignment-list input:checked')].map(x=>Number(x.value));
-  const draftError=bookingDraftError(data,data.room_ids.length);
+  const allocationOnly=editingBookingReview?.allocationOnly;
+  const draftError=allocationOnly?(data.room_ids.length<=editingBookingReview.roomIds.length||data.room_ids.length>editingBookingReview.roomsCount?'Add compatible physical rooms without releasing already assigned rooms.':''):bookingDraftError(data,data.room_ids.length);
   if(draftError){setMessage(draftError);return;}
   if(!editingId&&Number(data.amount_paid)>0&&!['cash','upi','card','bank'].includes(data.advance_method)){
     setMessage('Choose the advance payment method before saving.');return;
@@ -5200,6 +5216,7 @@ $('#booking-form').onsubmit=async e=>{
     form.dataset.pendingRequestId=request_id;
     data.request_id=request_id;
   }else{
+    if(allocationOnly)data.mode='allocate';
     data.expected_edit_token=editingBookingReview?.token;
     data.expected_actor_id=editingBookingReview?.actorId;
   }
