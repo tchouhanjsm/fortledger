@@ -512,6 +512,8 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
   });
   app.post('/api/restaurant/bills/:id/correction-cases',(req,res,next)=>{
     try{
+      if(req.body.expected_actor_id!==undefined&&req.body.expected_actor_id!==req.actor.id)
+        return res.status(409).json({error:'Signed-in operator changed; no correction case recorded.'});
       const result=submitRestaurantCorrectionCase(db,Number(req.params.id),req.body,req.actor);
       res.status(result.already_recorded?200:201).json(result);
     }catch(error){next(error);}
@@ -523,7 +525,10 @@ export function createApp(db,{authRecord=null,authFile=null,network=null,busines
     catch(error){next(error);}
   });
   app.get('/api/restaurant/correction-cases/request/:requestId',(req,res,next)=>{
-    try{res.json(restaurantCorrectionRequest(db,req.params.requestId));}
+    try{
+      res.set('Cache-Control','no-store').json(restaurantCorrectionRequest(db,req.params.requestId,req.actor,
+        {billId:req.query.bill_id===undefined?null:Number(req.query.bill_id)}));
+    }
     catch(error){next(error);}
   });
   app.post('/api/restaurant/correction-cases/:caseId/review',(req,res,next)=>{
