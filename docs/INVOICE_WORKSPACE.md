@@ -14,4 +14,10 @@ Run FortLedger using the same existing data-directory environment variable and b
 
 ## Limits
 
-Standalone proformas without a reservation are not issued: this edition intentionally links every immutable proforma to a validated booking to preserve its folio/guest trail. Final statutory GST tax invoices remain gated until external compliance review. The 5% tax breakdown in proforma snapshots is illustrative, not a tax determination.
+Standalone proforma drafts remain editable and download with separate PF references without reserving inventory or recording an advance; immutable booking-linked GH proformas belong to a validated reservation and preserve its folio/guest trail. Final statutory GST tax invoices remain gated until external compliance review. The 5% tax breakdown in proforma snapshots is illustrative, not a tax determination.
+
+
+### Reviewed booking-linked issue and original recovery
+A booking-linked proforma can be issued only against the booked stay and recorded advance actually reviewed by the operator. Another staff member's payment or booking edit requires refreshing and reviewing again; no proforma or invoice number is created by a stale request. If issue response or lookup is interrupted, use **Check original / refresh booking review**. When an original exists, the editor displays its actual saved recipient, guest, dates, lines, amounts and terms, with an explicit **View original PDF** action. Later unsaved recipient or line edits are retained separately and cannot replace the original; closing the edited form requires discard confirmation. Reloading and opening a saved booking's proforma displays the original. There is still only one immutable linked proforma, no payment created by issue/recovery, and no statutory tax issuance.
+
+Release acceptance: synthetic two-staff advance/date/contract change, concurrent issue, dropped committed response and lookup, explicit original recovery and re-open, preserved snapshot/number/ledger, and original PDF content comparison through temporary paths. Physical Windows/print acceptance and accountant signoff remain separate.
