@@ -175,6 +175,20 @@ test('verified same-PC encrypted checkpoints allow ordinary source patches but b
      trees:async sha=>sha===oldSha?before:schema});
    assert.equal(unsafe.ready,false);
    assert.match(unsafe.blockers.join(' '),/Schema, restore and credential-storage/);
+   const invoiceBefore=map([...before.values(),file('src/invoice-schema.js','old-invoice-schema')]);
+   const invoiceAfter=map([...after.values(),file('src/invoice-schema.js','additive-v13-draft-marker')]);
+   const invoiceTrees=async sha=>sha===oldSha?invoiceBefore:invoiceAfter;
+   const invoiceLocal=await inspectDesktopCodeUpdate({...settings,trees:invoiceTrees});
+   assert.equal(invoiceLocal.ready,false);
+   assert.equal(invoiceLocal.installer_required,false);
+   assert.match(invoiceLocal.blockers.join(' '),/Schema, restore and credential-storage/);
+   const invoiceIndependent=await inspectDesktopCodeUpdate({...settings,trees:invoiceTrees,env,backupHealth:backup});
+   assert.equal(invoiceIndependent.ready,true);
+   assert.equal(invoiceIndependent.recovery_scope,'independent');
+   assert.equal(invoiceIndependent.installer_required,false);
+   const mismatched=await inspectDesktopCodeUpdate({...settings,trees:invoiceTrees,env,
+     backupHealth:()=>({...backup(),owner_credential_matches_local:false})});
+   assert.equal(mismatched.ready,false);
    const wrong=await inspectDesktopCodeUpdate({...settings,
      env:{...localEnv,FORTLEDGER_BACKUP_DIR:'C:\\Fake\\FortLedger\\data\\backups'}});
    assert.equal(wrong.ready,false);

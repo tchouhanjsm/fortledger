@@ -3,7 +3,7 @@ import {ensureEntityIdSchema} from './entity-identity.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import {databasePath} from './data-paths.js';
-import { ensureInvoiceSchema,ensureDirectDraftSchema } from './invoice-schema.js';
+import { ensureInvoiceSchema,ensureDirectDraftSchema,ensureDirectDraftRequestSchema } from './invoice-schema.js';
 import { ensureBusinessSettings } from './business-settings.js';
 import { ensureRestaurantSchema } from './restaurant.js';
 import {ensureRestaurantTablesSchema} from './restaurant-tables.js';
@@ -301,6 +301,9 @@ export function openDatabase(filename = databasePath()) {
     // Optional v13 additions also apply to existing hotels on first launch.
     db.transaction(()=>{
       ensureDirectDraftSchema(db);
+      // Create and validate the new request ledger after its referenced draft
+      // table, atomically on existing v13 databases as well as fresh ones.
+      ensureDirectDraftRequestSchema(db);
       ensureExpenseDepartmentSchema(db);
     })();
     db.pragma('journal_mode = WAL');

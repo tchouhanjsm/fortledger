@@ -138,6 +138,7 @@ export function requiredPermission(method,path){
   if(path==='/tax/readiness')return method==='GET'?'tax.review':null;
   if(/^\/bookings\/\d+\/checkout-invoice-preflight$/.test(path))
     return method==='GET'?'invoices.read':null;
+  if(/^\/invoices\/drafts\/request\/[A-Za-z0-9_-]+$/.test(path))return method==='GET'?'invoices.write':null;
   if(path.startsWith('/invoices')||path.startsWith('/tax-drafts'))
     return method==='GET'?'invoices.read':'invoices.write';
   if(/^\/bookings\/\d+\/operational-notes$/.test(path))

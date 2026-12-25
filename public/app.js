@@ -1367,7 +1367,7 @@ async function withOpaqueIntent(key,run,{readOnly=false}={}){
   // Web Locks serialize same-origin tabs where available; the immutable
   // request ID remains the authoritative server-side replay guard.
   if(!navigator.locks&&readOnly)return run();
-  if(!navigator.locks)throw new Error('Use a current supported browser over the hotel’s secure address before recording payments or expenses. No new entry was submitted.');
+  if(!navigator.locks)throw new Error('Use a current supported browser over the hotel’s secure address before saving this entry. No new entry was submitted.');
   return navigator.locks.request(key,run);
 }
 function updateExpenseRecovery(){
@@ -2820,7 +2820,112 @@ $('#invoice-new-booking').onclick=()=>{
   $('#invoice-quick-message').textContent='Save the reservation; its proforma editor opens automatically here.';
 };
 let activeDraft=null,draftRevision=0,draftBusy=false;
+let draftActorId=null,draftMissingReference=null,recoveredDraft=null;
 let savedProforma='';
+const draftIntentKey=()=>opaqueIntentKey('direct-draft','invoices.write');
+function checkDraftOperator(){
+  if(currentUser?.id!==draftActorId||!can('invoices.write'))throw new Error('Signed-in operator changed; reopen the draft.');
+}
+function draftFormComparable(body){
+  return JSON.stringify({
+    ...Object.fromEntries(['guest_name','bill_to','bill_to_address','checkin','checkout','advance']
+      .map(key=>[key,String(body[key]??'').trim()])),
+    lines:(body.lines||[]).map(line=>Object.fromEntries(['description','rooms','nights','rate']
+      .map(key=>[key,String(line[key]??'').trim()])))
+  });
+}
+function sameDraftForm(body){return draftFormComparable(directBody($('#invoice-form')))===draftFormComparable(body);}
+function updateDraftRecoveryControls(){
+  const panel=$('#draft-recovery'),save=$('#draft-save');
+  if(invoiceBookingId!==null||activeDraft){panel.hidden=true;save.disabled=draftBusy;return;}
+  try{
+    checkDraftOperator();
+    const reference=localStorage.getItem(draftIntentKey());
+    if(reference&&recoveredDraft&&reference!==recoveredDraft.reference){
+      recoveredDraft=null;draftMissingReference=null;
+      $('#draft-recovery-message').textContent='Another draft is unconfirmed. Check the earlier draft before saving.';
+    }
+    const known=Boolean(recoveredDraft);
+    panel.hidden=!reference&&!known;
+    save.disabled=draftBusy||known||Boolean(reference&&reference!==draftMissingReference);
+    $('#draft-recover').hidden=!reference||known;
+    $('#draft-use-recovered').hidden=!known;
+    $('#draft-keep-separate').hidden=!known||sameDraftForm(recoveredDraft.draft.body);
+    for(const id of ['draft-recover','draft-use-recovered','draft-keep-separate'])$('#'+id).disabled=draftBusy;
+  }catch(error){
+    panel.hidden=false;save.disabled=true;
+    $('#draft-recovery-message').textContent='Draft recovery unavailable: '+error.message+'. No new draft was saved.';
+  }
+}
+function showRecoveredDraft(draft,reference){
+  if(!Number.isSafeInteger(draft?.id)||draft.id<1||!Number.isSafeInteger(draft.version)||
+    !draft.body||!Array.isArray(draft.body.lines))
+    throw new Error('Earlier saved draft could not be verified.');
+  recoveredDraft={draft,reference};draftMissingReference=null;
+  const body=draft.body;
+  $('#draft-recovery-message').textContent='Earlier draft #'+draft.id+' recovered · '+body.guest_name+
+    (body.bill_to?' · Bill to '+body.bill_to:'')+(body.checkin?' · '+body.checkin+' → '+(body.checkout||'not entered'):'')+
+    ' · '+body.lines.length+' line(s)'+(body.advance!==''?' · Stated advance ₹'+body.advance:'')+
+    '. No new draft was created. Open the saved draft or acknowledge it and keep separate unsaved entries.';
+}
+async function inspectDraftReference(reference){
+  checkDraftOperator();
+  const result=await api('/api/invoices/drafts/request/'+encodeURIComponent(reference),{cache:'no-store'});
+  if(result.draft){showRecoveredDraft(result.draft,reference);return true;}
+  if(result.draft!==null)throw new Error('Earlier draft lookup could not be verified.');
+  draftMissingReference=reference;recoveredDraft=null;
+  $('#draft-recovery-message').textContent='No saved draft was found. Review the original draft entries, then explicitly retry with the same reference.';
+  return false;
+}
+async function checkEarlierDraft(){
+  if(draftBusy||activeDraft||invoiceBookingId!==null)return;
+  draftBusy=true;updateDraftRecoveryControls();previewInvoice();
+  try{
+    const key=draftIntentKey();
+    await withOpaqueIntent(key,async()=>{
+      const reference=localStorage.getItem(key);
+      if(reference)await inspectDraftReference(reference);
+    },{readOnly:true});
+  }catch(error){
+    draftMissingReference=null;recoveredDraft=null;
+    $('#draft-recovery-message').textContent='Earlier draft not confirmed: '+error.message+'. Check again before saving another draft.';
+  }finally{draftBusy=false;updateDraftRecoveryControls();previewInvoice();}
+}
+$('#draft-recover').onclick=()=>checkEarlierDraft();
+async function acknowledgeRecoveredDraft(open){
+  if(draftBusy||!recoveredDraft||activeDraft||invoiceBookingId!==null)return;
+  const known=recoveredDraft;
+  draftBusy=true;updateDraftRecoveryControls();previewInvoice();
+  try{
+    checkDraftOperator();
+    const key=draftIntentKey();
+    await withOpaqueIntent(key,async()=>{
+      const reference=localStorage.getItem(key);
+      if(reference&&reference!==known.reference){await inspectDraftReference(reference);return;}
+      const latest=reference?(await api('/api/invoices/drafts/request/'+encodeURIComponent(reference),{cache:'no-store'})).draft:
+        await api('/api/invoices/drafts/'+known.draft.id,{cache:'no-store'});
+      if(!latest||latest.id!==known.draft.id)throw new Error('Earlier draft is no longer verified; check before continuing.');
+      showRecoveredDraft(latest,known.reference);
+      if(open){
+        if(savedProforma!==JSON.stringify(directBody($('#invoice-form')))&&!sameDraftForm(latest.body)&&
+          !await confirmAction({title:'Open recovered saved draft?',detail:'The separate unsaved entries currently in this editor will be discarded.',
+            confirmLabel:'Open saved draft',danger:true}))return;
+        acknowledgeOpaqueIntent(key,known.reference);
+        $('#invoice-dialog').close();openDirectProforma(latest,false);
+        $('#draft-status').textContent='Recovered draft #'+latest.id+' opened. No new draft was created.';
+      }else{
+        if(sameDraftForm(latest.body))return;
+        acknowledgeOpaqueIntent(key,known.reference);
+        recoveredDraft=null;draftMissingReference=null;
+        $('#draft-status').textContent='Earlier draft #'+latest.id+' acknowledged. Current entries remain a separate unsaved draft.';
+      }
+      void loadDrafts();
+    });
+  }catch(error){$('#draft-recovery-message').textContent='Earlier draft not confirmed: '+error.message+'. Check again before saving another draft.';}
+  finally{draftBusy=false;updateDraftRecoveryControls();previewInvoice();}
+}
+$('#draft-use-recovered').onclick=()=>acknowledgeRecoveredDraft(true);
+$('#draft-keep-separate').onclick=()=>acknowledgeRecoveredDraft(false);
 async function loadDrafts(){
   const revision=++draftRevision;
   if(!can('invoices.write'))return;
@@ -2865,26 +2970,63 @@ $('#draft-save').onclick=async()=>{
   if(invoiceBookingId!==null||draftBusy||form.querySelector('[type=submit]').dataset.busy==='true')return;
   const body=directBody(form);
   if(!body.guest_name.trim()){form.elements.guest_name.focus();form.elements.guest_name.reportValidity();return;}
-  draftBusy=true;
-  $('#draft-save').disabled=true;previewInvoice();
+  draftBusy=true;updateDraftRecoveryControls();previewInvoice();
   $('#invoice-error').textContent='';
-  try{
-    const draft=await api('/api/invoices/drafts',{method:'POST',body:JSON.stringify({...activeDraft,body})});
+  const complete=draft=>{
     activeDraft={id:draft.id,version:draft.version};
     $('#draft-save').textContent='Save draft';
     savedProforma=JSON.stringify(body);
     $('#draft-status').textContent=savedProforma===JSON.stringify(directBody(form))?
       'Draft #'+draft.id+' saved in Invoices.':'New changes are unsaved.';
     void loadDrafts();
+  };
+  try{
+    if(activeDraft){
+      const draft=await api('/api/invoices/drafts',{method:'POST',body:JSON.stringify({...activeDraft,body})});
+      complete(draft);return;
+    }
+    checkDraftOperator();
+    const key=draftIntentKey();
+    await withOpaqueIntent(key,async()=>{
+      let reference=localStorage.getItem(key);
+      if(recoveredDraft&&(!reference||reference===recoveredDraft.reference))return;
+      if(reference){
+        const wasReviewed=reference===draftMissingReference;
+        if(await inspectDraftReference(reference))return;
+        if(!wasReviewed)return;
+        if(!confirm('No earlier saved draft was found. Confirm these are the original draft entries and retry using the same reference?'))return;
+      }else reference=retainOpaqueIntent(key);
+      let draft;
+      try{
+        draft=await api('/api/invoices/drafts',{method:'POST',body:JSON.stringify({body,request_id:reference,
+          expected_actor_id:draftActorId})});
+      }catch(error){
+        try{
+          if(await inspectDraftReference(reference))return;
+          $('#draft-recovery-message').textContent='Draft save not confirmed: '+error.message+
+            '. No saved draft was found. Review and retry with the same reference.';
+        }catch(lookupError){
+          draftMissingReference=null;recoveredDraft=null;
+          $('#draft-recovery-message').textContent='Draft save not confirmed and lookup unavailable: '+lookupError.message+
+            '. Check earlier draft before saving another.';
+        }
+        return;
+      }
+      if(draft.already_recorded){showRecoveredDraft(draft,reference);return;}
+      if(!Number.isSafeInteger(draft.id)||draft.id<1||!Number.isSafeInteger(draft.version)||!draft.body)
+        throw new Error('Draft save response could not be verified.');
+      acknowledgeOpaqueIntent(key,reference);draftMissingReference=null;recoveredDraft=null;
+      complete(draft);
+    });
   }catch(error){
     $('#invoice-error').textContent=error.message;
-    if(error.httpStatus===409){
+    if(activeDraft&&error.httpStatus===409){
       activeDraft=null;
       $('#invoice-dialog-title').textContent='Unsaved copy';
       $('#draft-save').textContent='Save as new draft';
     }
   }
-  finally{draftBusy=false;$('#draft-save').disabled=false;previewInvoice();}
+  finally{draftBusy=false;updateDraftRecoveryControls();previewInvoice();}
 };
 async function closeInvoiceEditor(){
   if(draftBusy||linkedInvoiceChecking||$('#invoice-form [type=submit]').dataset.busy==='true')return;
@@ -2973,6 +3115,9 @@ function invoiceMode(direct){
   $('#linked-proforma-check').hidden=true;
   $('#invoice-edit-workspace').hidden=false;
   clearInvoiceOptions();refreshRoomDescriptions();
+  draftActorId=null;draftMissingReference=null;recoveredDraft=null;
+  $('#draft-recovery').hidden=true;
+  $('#draft-recovery-message').textContent='';
   activeDraft=null;
   $('#draft-status').textContent='';
   $('#proforma-preview').open=window.matchMedia('(min-width: 1150px)').matches;
@@ -3002,6 +3147,7 @@ function openDirectProforma(draft=null,copy=false){
   if(!can('invoices.write'))return;
   invoiceBookingId=null;
   const form=invoiceMode(true);
+  draftActorId=currentUser?.id;
   form.elements.checkin.value=hotelToday();
   if(draft?.body){
     for(const key of ['guest_name','bill_to','bill_to_address','checkin','checkout','advance'])
@@ -3022,6 +3168,10 @@ function openDirectProforma(draft=null,copy=false){
   // New proformas have a default check-in but require an empty checkout.
   // Start there so keyboard entry progresses through the form without backtracking.
   (form.elements.checkout.value?form.elements.guest_name:form.elements.checkout).focus();
+  updateDraftRecoveryControls();
+  if(!activeDraft){
+    try{if(localStorage.getItem(draftIntentKey()))void checkEarlierDraft();}catch{}
+  }
 }
 $('#direct-proforma').onclick=openDirectProforma;
 async function downloadDirectProforma(form,body){
@@ -3091,6 +3241,7 @@ function previewInvoice(){
   const form=$('#invoice-form'),invoice=$('#invoice-totals'),issue=form.querySelector('[type=submit]');
   const booking=invoiceBookingReview;
   const direct=invoiceBookingId===null;
+  if(direct&&$('#invoice-dialog').open)updateDraftRecoveryControls();
   try{
     const body=directBody(form);
     if(direct&&form.elements.advance.validity.badInput)throw new Error('Enter a valid stated advance.');

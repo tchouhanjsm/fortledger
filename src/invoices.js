@@ -1,4 +1,4 @@
-import {randomBytes} from 'node:crypto';
+import {randomBytes,createHash} from 'node:crypto';
 import { bookingTotals,nightsBetween,toPaise } from './finance.js';
 import {hotelBusinessDate} from './hotel-clock.js';
 import { FIXED_TERMS } from './terms.js';
@@ -130,11 +130,52 @@ export function getDirectDraft(db,id){
   if(!/^[1-9]\d*$/.test(id)||!Number.isSafeInteger(Number(id)))return null;
   return decodeDraft(db.prepare('SELECT id,version,body FROM direct_proforma_drafts WHERE id=?').get(Number(id)));
 }
-export function saveDirectDraft(db,input){
+function directDraftRequestKey(value){
+  if(typeof value!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(value))
+    throw new Error('Unique direct draft request ID required');
+  return value;
+}
+function directDraftActor(actor){
+  if(!actor||!Number.isSafeInteger(actor.id)||actor.id<0||!['owner','manager','frontdesk'].includes(actor.role))
+    throw new Error('Authenticated invoice operator required');
+  return actor.id;
+}
+export function findDirectDraftRequest(db,requestId,actor){
+  const key=directDraftRequestKey(requestId),actorId=directDraftActor(actor);
+  const marker=db.prepare('SELECT draft_id FROM direct_proforma_draft_requests WHERE request_id=? AND actor_id=?').get(key,actorId);
+  if(!marker)return null;
+  const draft=getDirectDraft(db,String(marker.draft_id));
+  if(!draft)throw new Error('Saved draft reference is inconsistent; check the verified backup before continuing');
+  return draft;
+}
+export function saveDirectDraft(db,input,{actor=null,requireRequest=false}={}){
   const body=JSON.stringify(draftBody(input?.body));
   const {id,version}=input;
-  if(id==null&&version==null)
-    return decodeDraft(db.prepare('INSERT INTO direct_proforma_drafts(body) VALUES(?) RETURNING id,version,body').get(body));
+  if(id==null&&version==null){
+    if(!requireRequest&&input.request_id===undefined)
+      return decodeDraft(db.prepare('INSERT INTO direct_proforma_drafts(body) VALUES(?) RETURNING id,version,body').get(body));
+    const key=directDraftRequestKey(input.request_id),actorId=directDraftActor(actor);
+    if((requireRequest||input.expected_actor_id!==undefined)&&input.expected_actor_id!==actorId){
+      const error=new Error('Signed-in operator changed; no draft was saved.');error.code='DRAFT_REQUEST_MISMATCH';throw error;
+    }
+    const fingerprint=createHash('sha256').update(body).digest('hex');
+    return db.transaction(()=>{
+      const marker=db.prepare('SELECT * FROM direct_proforma_draft_requests WHERE request_id=?').get(key);
+      if(marker){
+        if(marker.actor_id!==actorId||marker.fingerprint!==fingerprint){
+          const error=new Error('Draft request already used with different details. Check the earlier saved draft.');error.code='DRAFT_REQUEST_MISMATCH';throw error;
+        }
+        const draft=getDirectDraft(db,String(marker.draft_id));
+        if(!draft)throw new Error('Saved draft reference is inconsistent; check the verified backup before continuing');
+        return {...draft,already_recorded:true};
+      }
+      const draft=decodeDraft(db.prepare('INSERT INTO direct_proforma_drafts(body) VALUES(?) RETURNING id,version,body').get(body));
+      db.prepare('INSERT INTO direct_proforma_draft_requests(request_id,draft_id,actor_id,fingerprint) VALUES(?,?,?,?)')
+        .run(key,draft.id,actorId,fingerprint);
+      return {...draft,already_recorded:false};
+    }).immediate();
+  }
+  if(input.request_id!==undefined)throw new Error('A new draft request cannot update an existing editable draft');
   if(!Number.isSafeInteger(id)||id<1||!Number.isSafeInteger(version)||version<1)
     throw new Error('Draft ID and version required to update an existing draft');
   // Compare and update in one statement so another device cannot silently overwrite this draft.

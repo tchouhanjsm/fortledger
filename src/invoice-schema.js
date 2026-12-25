@@ -32,3 +32,14 @@ export function ensureDirectDraftSchema(db){
   `);
   db.prepare('SELECT id,version,body,updated_at FROM direct_proforma_drafts LIMIT 0').all();
 }
+export function ensureDirectDraftRequestSchema(db){
+  db.exec(`CREATE TABLE IF NOT EXISTS direct_proforma_draft_requests (
+    request_id TEXT PRIMARY KEY NOT NULL,
+    draft_id INTEGER NOT NULL UNIQUE REFERENCES direct_proforma_drafts(id),
+    actor_id INTEGER NOT NULL,
+    fingerprint TEXT NOT NULL
+  )`);
+  db.prepare('SELECT request_id,draft_id,actor_id,fingerprint FROM direct_proforma_draft_requests LIMIT 0').all();
+  if(db.pragma('foreign_key_check(direct_proforma_draft_requests)').length)
+    throw new Error('Direct proforma draft request references are inconsistent; restore a verified backup before saving drafts');
+}

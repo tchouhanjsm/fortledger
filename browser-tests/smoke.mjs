@@ -1,3 +1,4 @@
+import {runDirectDraftRecovery} from './direct-draft-recovery.mjs';
 import {runReviewedProforma} from './reviewed-proforma.mjs';
 import {guestReuse} from './guest-reuse.mjs';
 import {runBookingEditConcurrency} from './booking-edit-concurrency.mjs';
@@ -531,6 +532,7 @@ try{
   await runFinanceFreshnessSmoke(browser);
   await runBookingEditConcurrency(browser);
   await runReviewedProforma(browser);
+  await runDirectDraftRecovery(browser);
   await guestReuse(browser);
   await runRestaurantBusinessDate(browser);
   console.log('PASS: Chromium receipt-loss reconciliation, booking/payment flow, responsive 320(reflow proxy)/360/390/768/1024/1280/1440/1920 px.');

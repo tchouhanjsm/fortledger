@@ -106,7 +106,7 @@ function destination(root,filename){
 // protection. Ordinary non-migration source/UI fixes may use a verified local
 // emergency snapshot, with disaster recovery still explicitly pending.
 const SOURCE_MIGRATION_FILES=new Set([
-  'src/database.js','src/data-paths.js','src/restore.js',
+  'src/database.js','src/invoice-schema.js','src/data-paths.js','src/restore.js',
   'src/encrypted-backups.js','src/upgrade-backup.js',
   'src/desktop-first-run.js'
 ]);
