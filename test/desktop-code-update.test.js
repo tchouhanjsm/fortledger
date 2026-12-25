@@ -10,6 +10,9 @@ import {readFileSync} from 'node:fs';
 import {planCodeChanges,gitBlobSha,inspectDesktopCodeUpdate,
   installDesktopCodeUpdate} from '../src/desktop-code-update.js';
 import {readInstalledDesktopBuild} from '../src/installer-update-feed.js';
+import {openDatabase} from '../src/database.js';
+import {savePasswordRecord,loadPasswordRecord} from '../src/auth.js';
+import {createApp} from '../src/server.js';
 
 const oldSha='a'.repeat(40),newSha='b'.repeat(40);
 const file=(p,bytes)=>({path:p,sha:gitBlobSha(bytes),mode:'100644',size:Buffer.byteLength(bytes)});
@@ -241,4 +244,62 @@ test('native fallback looks up only the exact candidate; ordinary backup failure
   assert.equal(docs.installer_required,false);assert.match(docs.blockers.join(' '),/No reinstall needed/);
   assert.deepEqual(seen,[newSha]);
  }finally{f.cleanup();}
+});
+
+test('write failure rollback keeps original separate ledger and authenticates owner after reopening',async()=>{
+ const f=makeFixture(),rename=fs.renameSync;
+ const data=fs.mkdtempSync(path.join(os.tmpdir(),'fortledger-rollback-ledger-'));
+ const dbFile=path.join(data,'fortledger.sqlite'),authFile=path.join(data,'admin-auth.json');
+ const ownerPassword='synthetic-rollback-owner-password';
+ const digest=file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+ let db,listener;
+ try{
+  db=openDatabase(dbFile);
+  const id=Number(db.prepare(`INSERT INTO bookings(guest_name,checkin,checkout,rooms_count,category,nightly_rate_paise)
+    VALUES('Synthetic rollback guest','2030-01-11','2030-01-12',1,'Unassigned',450000)`).run().lastInsertRowid);
+  db.prepare("INSERT INTO payments(booking_id,amount_paise,method) VALUES(?,150000,'upi')").run(id);
+  db.close();db=null;
+  savePasswordRecord(authFile,ownerPassword);
+  const beforeDb=digest(dbFile),beforeAuth=digest(authFile);
+  fs.renameSync=(from,to)=>{
+   if(to===path.join(f.root,'public/index.html'))throw new Error('synthetic second source write failure');
+   return rename(from,to);
+  };
+  await assert.rejects(installDesktopCodeUpdate(newSha,{root:f.root,workRoot:f.work,
+    env,platform:'win32',feed,trees:tree,freshness,backupHealth:backup,
+    fetchFile:async (_sha,p)=>Buffer.from(content[p])}),/second source write failure/);
+  fs.renameSync=rename;
+  assert.equal(digest(dbFile),beforeDb);
+  assert.equal(digest(authFile),beforeAuth);
+  assert.equal(readInstalledDesktopBuild(path.join(f.root,'installer-build.json')).sha,oldSha);
+  assert.equal(fs.readFileSync(path.join(f.root,'src/server.js'),'utf8'),'old-server');
+  assert.equal(fs.existsSync(path.join(f.work,'source-update-pending.json')),false);
+  db=openDatabase(dbFile);
+  assert.equal(db.pragma('integrity_check',{simple:true}),'ok');
+  listener=createApp(db,{authRecord:loadPasswordRecord(authFile),authFile}).listen(0,'127.0.0.1');
+  await new Promise(resolve=>listener.once('listening',resolve));
+  const base='http://127.0.0.1:'+listener.address().port;
+  const login=await fetch(base+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({username:'owner',password:ownerPassword})});
+  assert.equal(login.status,200);
+  const cookie=login.headers.get('set-cookie').split(';')[0];
+  const records=await fetch(base+'/api/bookings',{headers:{Cookie:cookie}});
+  assert.equal(records.status,200);
+  const bookings=await records.json();
+  assert.equal(bookings.length,1);
+  assert.equal(bookings[0].due_paise,300000);
+ }finally{
+   fs.renameSync=rename;
+   if(listener)await new Promise(resolve=>listener.close(resolve));
+   db?.close();f.cleanup();fs.rmSync(data,{recursive:true,force:true});
+ }
+});
+
+test('native launcher never treats an unknown updater exit code as verified rollback',()=>{
+ const launcher=readFileSync(new URL('../scripts/windows-desktop-launcher.cs',import.meta.url),'utf8');
+ const check=launcher.slice(launcher.indexOf('private void CheckCodeUpdate'),launcher.indexOf('private void StopApp'));
+ assert.match(check,/if\(result!=0&&result!=1\)/);
+ assert.match(check,/Code update stopped|code update stopped/);
+ assert.ok(check.indexOf('if(result!=0&&result!=1)')<check.indexOf('try{ Launch(); }'));
+ assert.match(launcher,/helper.ExitCode==1\?"Code update refused":"Code rollback unconfirmed"/);
 });

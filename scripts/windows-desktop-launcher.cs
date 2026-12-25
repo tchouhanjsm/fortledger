@@ -602,7 +602,7 @@ namespace FortLedgerDesktop
             File.AppendAllText(Path.Combine(Environment.GetFolderPath(
               Environment.SpecialFolder.LocalApplicationData),"FortLedger",
               "code-update-error.log"),DateTime.UtcNow.ToString("o")+" "+
-              (helper.ExitCode==3?"Code rollback unconfirmed":"Code update refused")+
+              (helper.ExitCode==1?"Code update refused":"Code rollback unconfirmed")+
               Environment.NewLine);
           }
           return helper.ExitCode;
@@ -619,7 +619,9 @@ namespace FortLedgerDesktop
         int result;
         try{result=patchTask.Result;}catch{result=3;}
         patchTask=null;pendingPatchSha=null;
-        if(result==3)
+        // Only the helper's explicit 0 (applied) or 1 (verified refusal)
+        // allow reopening. A crash or other exit code is not proof of rollback.
+        if(result!=0&&result!=1)
         {
           MessageBox.Show("The code update stopped without a verified rollback. Do not reopen " +
             "FortLedger or reset the hotel database. Ask the owner/IT to inspect the " +
@@ -634,8 +636,8 @@ namespace FortLedgerDesktop
           ExitThread();return;
         }
         if(result!=0)
-          MessageBox.Show("Code update refused safely. Your existing app was restarted " +
-            "without overwriting the hotel data. Review the backup and Update Center before retrying.",
+          MessageBox.Show("Code update refused safely. FortLedger is attempting to reopen the preserved application. " +
+            "Wait for the login screen before using it. Review the backup and Update Center before retrying.",
             "FortLedger update not installed",MessageBoxButtons.OK,MessageBoxIcon.Warning);
         return;
       }
